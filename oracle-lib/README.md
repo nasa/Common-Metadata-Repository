@@ -30,6 +30,52 @@ To install the oracle jars for CMR:
 4. In the project root directory, run `cmr install oracle-libs` which will
    install the oracle jars in your local maven repository.
 
+## Connection Dials
+
+These settings control how many Oracle sessions CMR opens and how long requests
+wait for one. They are read from environment variables when an app starts, so a
+change takes effect on restart.
+
+| Environment variable | Default | Controls |
+|---|---|---|
+| `CMR_DB_MAX_POOL_SIZE` | 100 | Most connections one pool opens. Must be at least 5, the fixed minimum pool size. |
+| `CMR_DB_CONNECTION_WAIT_TIMEOUT` | 600 | Seconds a request waits for a free connection from a full pool before it fails. |
+| `CMR_PARALLEL_CHUNK_SIZE` | 200 | Concepts per chunk when metadata-db fetches a batch of concepts; each chunk is read on one connection. 0 turns chunking off, so one connection reads the whole batch. |
+| `CMR_PARALLEL_CHUNK_THREADS` | 2 | Most chunks one fetch reads at once, each on its own connection. |
+
+The pool settings apply to every pool in a process: metadata-db, ingest and
+search have one pool each (search embeds metadata-db), and bootstrap has two.
+The chunk settings apply wherever metadata-db code fetches concepts: the
+metadata-db app, search (for example umm_json results) and bootstrap.
+
+### How they combine
+
+- Sessions from one task: pools in the process × `CMR_DB_MAX_POOL_SIZE`.
+- Sessions across CMR: add that up over every running task of every app. Keep
+  the total below the database's session limit, with headroom for other
+  clients.
+- A fetch is split by provider and concept type, then into chunks of
+  `CMR_PARALLEL_CHUNK_SIZE`, read at most `CMR_PARALLEL_CHUNK_THREADS` at a
+  time. A page of 2000 granules from one provider with the defaults is 10
+  chunks, 2 at a time, holding 2 connections.
+- A task can run about `CMR_DB_MAX_POOL_SIZE` / `CMR_PARALLEL_CHUNK_THREADS`
+  large fetches at once. Further requests wait for a connection, up to
+  `CMR_DB_CONNECTION_WAIT_TIMEOUT`.
+
+### When to turn them
+
+- Oracle near its session limit, or slowing under bursts: lower
+  `CMR_DB_MAX_POOL_SIZE` on the apps with the most tasks, usually search. Extra
+  requests then queue inside the app rather than open more sessions.
+- Requests piling up in an app during an Oracle slowdown: lower
+  `CMR_DB_CONNECTION_WAIT_TIMEOUT` (for example to 30-60) so they fail fast
+  rather than hold threads and memory for up to 10 minutes.
+- Large pages slow while the database has spare capacity: raise
+  `CMR_PARALLEL_CHUNK_THREADS`. Each step adds one connection per large fetch;
+  10 runs every chunk of a 2000-concept fetch at once.
+- `CMR_PARALLEL_CHUNK_SIZE`: smaller values mean more, shorter connection checkouts. Leave
+  it at 200 unless measurements say otherwise.
+
 ## License
 
 Copyright © 2014-2021 NASA
