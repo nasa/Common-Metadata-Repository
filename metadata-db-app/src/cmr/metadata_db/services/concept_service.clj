@@ -528,6 +528,15 @@
     provider
     (errors/throw-service-error :not-found (msg/provider-does-not-exist provider-id))))
 
+(defn- fetch-in-chunks
+  "Calls fetch-fn on chunks of chunk-size items, running at most max-threads chunks at once, and
+   returns all the results."
+  [fetch-fn chunk-size max-threads items]
+  (let [chunks (vec (partition-all chunk-size items))
+        chunks-per-thread (long (Math/ceil (/ (count chunks) (double (max 1 max-threads)))))]
+    (apply concat
+           (cutil/pmap-n-all #(doall (mapcat fetch-fn %)) chunks-per-thread chunks))))
+
 (defn get-concepts
   "Get multiple concepts by concept-id and revision-id. Returns concepts in order requested"
   [context concept-id-revision-id-tuples allow-missing?]
@@ -535,6 +544,7 @@
                  (count concept-id-revision-id-tuples)))
   (let [start (System/currentTimeMillis)
         parallel-chunk-size (get-in context [:system :parallel-chunk-size])
+        parallel-chunk-threads (get-in context [:system :parallel-chunk-threads])
         db (util/context->db context)
         providers (conj (provider-db/get-providers db) pv/cmr-provider)
         ;; Split the tuples so they can be requested separately for each provider and concept type
@@ -552,11 +562,10 @@
                           (if (and (> parallel-chunk-size 0)
                                    (< parallel-chunk-size (count tuples)))
                             ;; retrieving chunks in parallel for faster read performance
-                            (apply concat
-                                   (cutil/pmap-n-all
-                                    (partial c/get-concepts db concept-type provider)
-                                    parallel-chunk-size
-                                    tuples))
+                            (fetch-in-chunks (partial c/get-concepts db concept-type provider)
+                                             parallel-chunk-size
+                                             parallel-chunk-threads
+                                             tuples)
                             (c/get-concepts db concept-type provider tuples))))
         ;; Create a map of tuples to concepts
         concepts-by-tuple (into {} (for [c concepts] [[(:concept-id c) (:revision-id c)] c]))]
@@ -586,6 +595,7 @@
                           (doall (reduce #(str %1 " " %2) "" concept-ids))))
           start (System/currentTimeMillis)
           parallel-chunk-size (get-in context [:system :parallel-chunk-size])
+          parallel-chunk-threads (get-in context [:system :parallel-chunk-threads])
           db (util/context->db context)
           providers (conj (provider-db/get-providers db) pv/cmr-provider)
             ;; Split the concept-ids so they can be requested separately for each provider and concept type
@@ -603,11 +613,10 @@
                             (if (and (> parallel-chunk-size 0)
                                      (< parallel-chunk-size (count cids)))
                                 ;; retrieving chunks in parallel for faster read performance
-                              (apply concat
-                                     (cutil/pmap-n-all
-                                      (partial c/get-latest-concepts db concept-type provider)
-                                      parallel-chunk-size
-                                      cids))
+                              (fetch-in-chunks (partial c/get-latest-concepts db concept-type provider)
+                                               parallel-chunk-size
+                                               parallel-chunk-threads
+                                               cids)
                               (c/get-latest-concepts db concept-type provider cids))))
             ;; Create a map of concept-ids to concepts
           concepts-by-concept-id (into {} (for [c concepts] [(:concept-id c) c]))]
