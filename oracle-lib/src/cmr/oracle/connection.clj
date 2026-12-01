@@ -23,6 +23,16 @@
   {:default true
    :type Boolean})
 
+(defconfig db-max-pool-size
+  "Maximum number of connections in each Oracle connection pool."
+  {:default 100
+   :type Long})
+
+(defconfig db-connection-wait-timeout
+  "Seconds a request waits to borrow an Oracle connection from a full pool before failing."
+  {:default 600
+   :type Long})
+
 (defn db-spec
   [connection-pool-name db-url fcf-enabled ons-config user password]
   {:classname "oracle.jdbc.pool.OracleDataSource"
@@ -125,9 +135,9 @@
       (.setPassword password)
       (.setURL (str "jdbc:" subprotocol ":" subname))
       (.setMinPoolSize 5)
-      (.setMaxPoolSize 100)
+      (.setMaxPoolSize (int (db-max-pool-size)))
       (.setInactiveConnectionTimeout 60)
-      (.setConnectionWaitTimeout 600)
+      (.setConnectionWaitTimeout (int (db-connection-wait-timeout)))
       (.setPropertyCycle 120)
       (.setFastConnectionFailoverEnabled fcf-enabled)
       (.setONSConfiguration ons-config)
