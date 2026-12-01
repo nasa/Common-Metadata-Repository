@@ -179,37 +179,49 @@
          ;; we want the temp table to persist for the main select
          (concat concept-id-revision-id-tuples [:transaction? false])))
 
+(def ^:private max-in-list-size
+  "Most items in one IN list."
+  64)
+
+(defn- in-list-batches
+  "Splits items into batches of at most max-in-list-size, padding each with its last item to
+   either 8 or max-in-list-size items."
+  [items]
+  (for [batch (partition-all max-in-list-size items)
+        :let [size (count batch)
+              padded-size (if (<= size 8) 8 max-in-list-size)]]
+    ;; Each list length is a separate cursor whose shared pool memory grows ~3 KB per item, so keep two short lengths.
+    (concat batch (repeat (- padded-size size) (last batch)))))
+
+(defn- in-list-placeholders
+  "Returns n comma separated copies of placeholder."
+  [n placeholder]
+  (string/join "," (repeat n placeholder)))
+
 (defn get-latest-concept-id-revision-id-tuples
   "Finds the latest pairs of concept id and revision ids for the given concept ids. If no revisions
   exist for a given concept id it will not be returned."
   [db concept-type provider concept-ids]
-  (let [start (System/currentTimeMillis)]
-    (j/with-db-transaction
-      [conn db]
-      ;; use a temporary table to insert our values so we can use a join to
-      ;; pull everything in one select
-      (apply j/insert! conn
-             "get_concepts_work_area"
-             ["concept_id"]
-             ;; set :transaction? false since we are already inside a transaction, and
-             ;; we want the temp table to persist for the main select
-             (concat (map vector concept-ids) [:transaction? false]))
-      ;; pull back all revisions of each concept-id and then take the latest
-      ;; instead of using group-by in SQL
-      (let [table (tables/get-table-name provider concept-type)
-            stmt (su/build (select [:c.concept-id :c.revision-id]
-                             (from (as (keyword table) :c)
-                                   (as :get-concepts-work-area :t))
-                             (where `(and (= :c.concept-id :t.concept-id)))))
-            cid-rid-maps (su/query conn stmt)
-            concept-id-to-rev-id-maps (map #(hash-map (:concept_id %) (long (:revision_id %)))
-                                           cid-rid-maps)
-            latest (apply merge-with safe-max {}
-                          concept-id-to-rev-id-maps)
-            concept-id-revision-id-tuples (seq latest)
-            latest-time (- (System/currentTimeMillis) start)]
-        (debug (format "Retrieving latest revision-ids took [%d] ms" latest-time))
-        concept-id-revision-id-tuples))))
+  (let [start (System/currentTimeMillis)
+        table (tables/get-table-name provider concept-type)
+        cid-rid-maps (j/with-db-connection
+                       [conn db]
+                       (doall
+                        (mapcat (fn [batch]
+                                  (su/query conn (into [(format "SELECT concept_id, revision_id FROM %s WHERE concept_id IN (%s)"
+                                                                table (in-list-placeholders (count batch) "?"))]
+                                                       batch)))
+                                (in-list-batches concept-ids))))
+        ;; pull back all revisions of each concept-id and then take the latest
+        ;; instead of using group-by in SQL
+        concept-id-to-rev-id-maps (map #(hash-map (:concept_id %) (long (:revision_id %)))
+                                       cid-rid-maps)
+        latest (apply merge-with safe-max {}
+                      concept-id-to-rev-id-maps)
+        concept-id-revision-id-tuples (seq latest)
+        latest-time (- (System/currentTimeMillis) start)]
+    (debug (format "Retrieving latest revision-ids took [%d] ms" latest-time))
+    concept-id-revision-id-tuples))
 
 (defn validate-concept-id-native-id-not-changing
   "Validates that the concept-id native-id pair for a concept being saved is not changing. This
@@ -370,23 +382,21 @@
 (defn get-concepts
   [db concept-type provider concept-id-revision-id-tuples]
   (if (pos? (count concept-id-revision-id-tuples))
-    (let [start (System/currentTimeMillis)]
-      (j/with-db-transaction
+    (let [start (System/currentTimeMillis)
+          provider-id (:provider-id provider)
+          table (tables/get-table-name provider concept-type)]
+      ;; No temp table insert or transaction, so reads generate no undo or redo and need no commit.
+      (j/with-db-connection
         [conn db]
-        ;; use a temporary table to insert our values so we can use a join to
-        ;; pull everything in one select
-        (save-concepts-to-tmp-table conn concept-id-revision-id-tuples)
-
-        (let [provider-id (:provider-id provider)
-              table (tables/get-table-name provider concept-type)
-              stmt (su/build (select [:c.*]
-                                     (from (as (keyword table) :c)
-                                           (as :get-concepts-work-area :t))
-                                     (where `(and (= :c.concept-id :t.concept-id)
-                                                  (= :c.revision-id :t.revision-id)))))
-
-              result (doall (map (partial db-result->concept-map concept-type conn provider-id)
-                                 (su/query conn stmt)))
+        (let [concepts-by-tuple (into {}
+                                      (for [batch (in-list-batches concept-id-revision-id-tuples)
+                                            row (su/query conn (into [(format "SELECT * FROM %s WHERE (concept_id, revision_id) IN (%s)"
+                                                                              table (in-list-placeholders (count batch) "(?,?)"))]
+                                                                     (apply concat batch)))
+                                            :let [concept (db-result->concept-map concept-type conn provider-id row)]]
+                                        [[(:concept-id concept) (:revision-id concept)] concept]))
+              ;; One result per requested tuple, duplicates included, for get-concepts' count check.
+              result (doall (keep concepts-by-tuple concept-id-revision-id-tuples))
               millis (- (System/currentTimeMillis) start)]
           (debug (format "Getting [%d] concepts took [%d] ms" (count result) millis))
           result)))
