@@ -3,7 +3,16 @@
   (:require
    [clojure.test :refer [deftest is testing]]
    [cmr.common-app.api.request-logger :as req-logger]
-   [cmr.common.util :as util :refer [are3]]))
+   [cmr.common.util :as util :refer [are3]]
+   [digest :as digest]))
+
+(deftest add-body-hashes-test
+  (testing "hash headers match the digest library for multibyte text spanning chunks"
+    (let [body (str (apply str (repeat 8191 "a")) "😀 café 中文")
+          handler (req-logger/add-body-hashes (constantly {:status 200 :body body}))
+          headers (:headers (handler {}))]
+      (is (= (digest/md5 body) (get headers "Content-MD5")))
+      (is (= (digest/sha-1 body) (get headers "Content-SHA1"))))))
 
 (defn basic-request
   [options]

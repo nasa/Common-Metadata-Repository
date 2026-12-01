@@ -11,9 +11,13 @@
    [cmr.common.log :as log :refer [error report]]
    [cmr.common.util :as util]
    [cmr.common.time-keeper :as tk]
-   [digest :as digest]
    [ring.middleware.params :as params]
-   [ring.util.codec :as codec]))
+   [ring.util.codec :as codec])
+  (:import
+   (java.io OutputStream OutputStreamWriter)
+   (java.nio.charset Charset)
+   (java.security DigestOutputStream MessageDigest)
+   (java.util HexFormat)))
 
 (defn- request->uri
   "Reconstruct a url that a request client may have asked for (assuming port
@@ -85,6 +89,27 @@
           (util/remove-nil-keys))
       data)))
 
+(defn- md5-and-sha1
+  "Returns the hex MD5 and SHA-1 digests of text, encoding it a chunk at a time
+   instead of copying the whole string into a byte array."
+  [^String text]
+  (let [md5 (MessageDigest/getInstance "MD5")
+        sha1 (MessageDigest/getInstance "SHA-1")
+        length (.length text)
+        buffer (char-array (min length 8192))]
+    ;; Default charset matches the String.getBytes the digest library used, so header values are unchanged.
+    (with-open [writer (OutputStreamWriter.
+                        (DigestOutputStream. (DigestOutputStream. (OutputStream/nullOutputStream) md5) sha1)
+                        (Charset/defaultCharset))]
+      (loop [start 0]
+        (when (< start length)
+          (let [end (min length (+ start (alength buffer)))]
+            (.getChars text start end buffer 0)
+            (.write writer buffer 0 (- end start))
+            (recur end)))))
+    [(.formatHex (HexFormat/of) (.digest md5))
+     (.formatHex (HexFormat/of) (.digest sha1))]))
+
 ;; *****************************************************************************
 ;; Ring Middleware Handlers
 
@@ -98,9 +123,7 @@
   (fn [request]
     (let [response (handler request)
           ;; This is run after all responses
-          text (str (:body response))
-          body-md5 (digest/md5 text)
-          body-sha1 (digest/sha-1 text)
+          [body-md5 body-sha1] (md5-and-sha1 (str (:body response)))
           updated-response (-> response
                                (assoc-in [:headers "Content-MD5"] body-md5)
                                (assoc-in [:headers "Content-SHA1"] body-sha1))]
