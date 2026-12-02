@@ -53,12 +53,9 @@
              edn/read-string
              (#'cgac/cached-value->coll-gran-aggregates)))))
 
+;; Regression test for CMR-11401 (bulk-index was called with concept-batches and es-cluster-name swapped).
 (deftest partial-cache-refresh-reindexes-updated-collections-test
-  (testing "collections with updated temporal ranges are passed to bulk-index as proper concept
-            batches (regression test for CMR-11401: bulk-index was previously called with its
-            concept-batches and es-cluster-name arguments swapped, causing bulk-index to reduce
-            over the cluster name string and pass individual Characters to prepare-batch, which
-            throws \"Don't know how to create ISeq from: java.lang.Character\")"
+  (testing "collections with updated temporal ranges are reindexed with proper concept batches"
     (let [cgac-cache (in-memory-cache/create-in-memory-cache)
           context {:system {:caches {cgac/coll-gran-aggregate-cache-key cgac-cache}}}
           ;; Widen C1-PROV1's end date so it is detected as updated. Leave C2-PROV1 unchanged.
