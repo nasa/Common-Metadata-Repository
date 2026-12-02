@@ -38,8 +38,8 @@ change takes effect on restart.
 
 | Environment variable | Default | Controls |
 |---|---|---|
-| `CMR_DB_MAX_POOL_SIZE` | 100 | Most connections one pool opens. Must be at least 5, the fixed minimum pool size. |
-| `CMR_DB_CONNECTION_WAIT_TIMEOUT` | 600 | Seconds a request waits for a free connection from a full pool before it fails. |
+| `CMR_DB_MAX_POOL_SIZE` | 100 | Most connections one pool opens. Must be at least 1; the app fails to start otherwise. |
+| `CMR_DB_CONNECTION_WAIT_TIMEOUT` | 600 | Seconds one connection checkout waits on a full pool before it fails. It bounds each checkout, not the whole request. |
 | `CMR_PARALLEL_CHUNK_SIZE` | 200 | Concepts per chunk when metadata-db fetches a batch of concepts; each chunk is read on one connection. 0 turns chunking off, so one connection reads the whole batch. |
 | `CMR_PARALLEL_CHUNK_THREADS` | 2 | Most chunks one fetch reads at once, each on its own connection. |
 
@@ -59,17 +59,22 @@ metadata-db app, search (for example umm_json results) and bootstrap.
   time. A page of 2000 granules from one provider with the defaults is 10
   chunks, 2 at a time, holding 2 connections.
 - A task can run about `CMR_DB_MAX_POOL_SIZE` / `CMR_PARALLEL_CHUNK_THREADS`
-  large fetches at once. Further requests wait for a connection, up to
-  `CMR_DB_CONNECTION_WAIT_TIMEOUT`.
+  large fetches at once. Further fetches wait for connections. A fetch checks
+  a connection out once per chunk, so under load a full pool slows requests
+  rather than failing them.
 
 ### When to turn them
 
 - Oracle near its session limit, or slowing under bursts: lower
   `CMR_DB_MAX_POOL_SIZE` on the apps with the most tasks, usually search. Extra
-  requests then queue inside the app rather than open more sessions.
-- Requests piling up in an app during an Oracle slowdown: lower
-  `CMR_DB_CONNECTION_WAIT_TIMEOUT` (for example to 30-60) so they fail fast
-  rather than hold threads and memory for up to 10 minutes.
+  requests then queue inside the app rather than open more sessions. Keep
+  metadata-db's pool well above its concurrent saves: a save holds one
+  connection while it borrows another, so a small pool there deadlocks until
+  `CMR_DB_CONNECTION_WAIT_TIMEOUT` runs out.
+- Oracle stalled with connections held for minutes: lower
+  `CMR_DB_CONNECTION_WAIT_TIMEOUT` so waiting requests give up rather than hold
+  threads and memory for up to 10 minutes. Under ordinary load it rarely
+  triggers, because connections free up between chunks.
 - Large pages slow while the database has spare capacity: raise
   `CMR_PARALLEL_CHUNK_THREADS`. Each step adds one connection per large fetch;
   10 runs every chunk of a 2000-concept fetch at once.

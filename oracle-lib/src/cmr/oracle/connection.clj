@@ -127,15 +127,20 @@
                 password
                 connection-pool-name
                 fcf-enabled
-                ons-config]} spec]
+                ons-config]} spec
+        max-pool-size (db-max-pool-size)]
+    ;; UCP only rejects a bad size on first use, after the app has started and passed health checks.
+    (when-not (pos? max-pool-size)
+      (throw (IllegalArgumentException.
+              (str "CMR_DB_MAX_POOL_SIZE must be at least 1, got " max-pool-size))))
     (doto (PoolDataSourceFactory/getPoolDataSource)
       (.setConnectionFactoryClassName classname)
       (.setConnectionPoolName connection-pool-name)
       (.setUser user)
       (.setPassword password)
       (.setURL (str "jdbc:" subprotocol ":" subname))
-      (.setMinPoolSize 5)
-      (.setMaxPoolSize (int (db-max-pool-size)))
+      (.setMinPoolSize (int (min 5 max-pool-size)))
+      (.setMaxPoolSize (int max-pool-size))
       (.setInactiveConnectionTimeout 60)
       (.setConnectionWaitTimeout (int (db-connection-wait-timeout)))
       (.setPropertyCycle 120)
