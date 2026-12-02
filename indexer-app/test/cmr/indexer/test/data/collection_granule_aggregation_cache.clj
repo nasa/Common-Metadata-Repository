@@ -55,7 +55,7 @@
 
 (deftest partial-cache-refresh-reindexes-updated-collections-test
   (testing "collections with updated temporal ranges are passed to bulk-index as proper concept
-            batches (regression test for CMR-11637: bulk-index was previously called with its
+            batches (regression test for CMR-11401: bulk-index was previously called with its
             concept-batches and es-cluster-name arguments swapped, causing bulk-index to reduce
             over the cluster name string and pass individual Characters to prepare-batch, which
             throws \"Don't know how to create ISeq from: java.lang.Character\")"
@@ -69,23 +69,19 @@
       (cache/set-value cgac-cache
                         cgac/coll-gran-aggregate-cache-key
                         (#'cgac/coll-gran-aggregates->cachable-value sample-coll-gran-aggregates))
-      ;; fetch-coll-gran-aggregates-updated-in-last-n is private (defn-), so we use
-      ;; with-redefs-fn with #'-quoted vars instead of the with-redefs macro - the macro
-      ;; expands to a bare (non-var-quoted) symbol reference to capture the original value,
-      ;; which fails to compile for a private var referenced from another namespace.
-      (with-redefs-fn {#'cgac/fetch-coll-gran-aggregates-updated-in-last-n
-                       (fn [_context _granules-updated-in-last-n] updated-granule-map)
+      (with-redefs [cgac/fetch-coll-gran-aggregates-updated-in-last-n
+                    (fn [_context _granules-updated-in-last-n] updated-granule-map)
 
-                       #'meta-db/get-latest-concepts
-                       (fn [_context concept-ids] (map #(assoc c1-concept :concept-id %) concept-ids))
+                    meta-db/get-latest-concepts
+                    (fn [_context concept-ids] (map #(assoc c1-concept :concept-id %) concept-ids))
 
-                       #'index-service/bulk-index
-                       (fn [_context concept-batches es-cluster-name]
-                         (swap! bulk-index-calls conj {:concept-batches concept-batches
-                                                       :es-cluster-name es-cluster-name}))}
-        (fn [] (cgac/refresh-cache context 3900)))
+                    index-service/bulk-index
+                    (fn [_context concept-batches es-cluster-name]
+                      (swap! bulk-index-calls conj {:concept-batches concept-batches
+                                                    :es-cluster-name es-cluster-name}))]
+        (cgac/refresh-cache context 3900))
 
-      (testing "bulk-index is called exactly once with the correct argument order"
+      (testing "bulk-index is called exactly once"
         (is (= 1 (count @bulk-index-calls))))
 
       (let [{:keys [concept-batches es-cluster-name]} (first @bulk-index-calls)]
@@ -94,7 +90,6 @@
 
         (testing "concept-batches is a seq of concept batches - not a seq of Characters from the
                   cluster name string"
-          (is (every? (complement char?) concept-batches))
           (is (= [[(assoc c1-concept :concept-id "C1-PROV1")]]
                  concept-batches))))
 
@@ -114,14 +109,14 @@
       (cache/set-value cgac-cache
                         cgac/coll-gran-aggregate-cache-key
                         (#'cgac/coll-gran-aggregates->cachable-value sample-coll-gran-aggregates))
-      (with-redefs-fn {#'cgac/fetch-coll-gran-aggregates-updated-in-last-n
-                       (fn [_context _granules-updated-in-last-n] {})
+      (with-redefs [cgac/fetch-coll-gran-aggregates-updated-in-last-n
+                    (fn [_context _granules-updated-in-last-n] {})
 
-                       #'index-service/bulk-index
-                       (fn [_context concept-batches es-cluster-name]
-                         (swap! bulk-index-calls conj {:concept-batches concept-batches
-                                                       :es-cluster-name es-cluster-name}))}
-        (fn [] (cgac/refresh-cache context 3900)))
+                    index-service/bulk-index
+                    (fn [_context concept-batches es-cluster-name]
+                      (swap! bulk-index-calls conj {:concept-batches concept-batches
+                                                    :es-cluster-name es-cluster-name}))]
+        (cgac/refresh-cache context 3900))
 
       (is (empty? @bulk-index-calls)))))
 
