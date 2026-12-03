@@ -293,8 +293,18 @@
                          (vec task-ids)
                          timeout-secs))
 
-(defn validate-cleanup-settings!
-  "Throws IllegalArgumentException if a granule bulk update task cleanup setting is out of range."
+(defn- validate-positive!
+  [env-var value]
+  (when-not (pos? value)
+    (throw (IllegalArgumentException. (format "%s must be at least 1, got %s" env-var value)))))
+
+(defn validate-incomplete-cleanup-age!
+  "Throws IllegalArgumentException unless the minimum age of unfinished tasks is at least 1."
+  []
+  (validate-positive! "CMR_GRANULE_BULK_CLEANUP_INCOMPLETE_MINIMUM_AGE"
+                      (config/granule-bulk-cleanup-incomplete-minimum-age)))
+
+(defn- validate-cleanup-settings!
   []
   (doseq [[env-var value] {"CMR_GRANULE_BULK_CLEANUP_BATCH_SIZE"
                            (config/granule-bulk-cleanup-batch-size)
@@ -303,11 +313,9 @@
                            "CMR_GRANULE_BULK_CLEANUP_MAX_RUN_SECONDS"
                            (config/granule-bulk-cleanup-max-run-seconds)
                            "CMR_GRANULE_BULK_CLEANUP_MINIMUM_AGE"
-                           (config/granule-bulk-cleanup-minimum-age)
-                           "CMR_GRANULE_BULK_CLEANUP_INCOMPLETE_MINIMUM_AGE"
-                           (config/granule-bulk-cleanup-incomplete-minimum-age)}
-          :when (not (pos? value))]
-    (throw (IllegalArgumentException. (format "%s must be at least 1, got %s" env-var value))))
+                           (config/granule-bulk-cleanup-minimum-age)}]
+    (validate-positive! env-var value))
+  (validate-incomplete-cleanup-age!)
   ;; Oracle allows at most 1000 values in an IN list.
   (when (> (config/granule-bulk-cleanup-page-size) 1000)
     (throw (IllegalArgumentException.
