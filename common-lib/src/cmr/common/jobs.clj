@@ -41,12 +41,12 @@
                                     var-get)
                  ~system-sym (deref system-holder#)]
              ~@body)
+           (info ~(str
+                    job-name
+                    " complete in")
+                 (- (System/currentTimeMillis) start-time#) "ms")
            (catch Throwable e#
-             (error e# ~(str job-name " caught exception."))))
-         (info ~(str
-                  job-name
-                  " complete in")
-                (- (System/currentTimeMillis) start-time#) "ms")))))
+             (error e# ~(str job-name " caught exception."))))))))
 
 (defmacro defjob
   "Wrapper for quartzite defjob that adds a few extras. The code in defjob
