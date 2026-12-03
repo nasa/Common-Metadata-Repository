@@ -22,8 +22,14 @@
    :type Long})
 
 (defconfig granule-bulk-cleanup-minimum-age
-  "The minimum age (in days) of the rows in granule_bulk_update_tasks and
-  bulk_update_gran_status that can be cleaned up"
+  "The minimum age (in days) of COMPLETE granule bulk update tasks, and their granule statuses,
+  that can be cleaned up"
+  {:default 90
+   :type Long})
+
+(defconfig granule-bulk-cleanup-incomplete-minimum-age
+  "The minimum age (in days) of granule bulk update tasks that never reached COMPLETE, and their
+  granule statuses, that can be cleaned up. The task status poll stops checking them at this age."
   {:default 90
    :type Long})
 
@@ -31,6 +37,11 @@
   "The number of bulk_update_gran_status rows the granule bulk update task cleanup deletes per
   committed statement."
   {:default 5000
+   :type Long})
+
+(defconfig granule-bulk-cleanup-page-size
+  "The number of granule bulk update tasks the cleanup reads and deletes together, at most 1000."
+  {:default 1000
    :type Long})
 
 (defconfig granule-bulk-cleanup-max-run-seconds
