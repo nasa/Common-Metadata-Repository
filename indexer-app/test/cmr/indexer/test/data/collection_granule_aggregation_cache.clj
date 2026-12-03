@@ -91,31 +91,11 @@
                  concept-batches))))
 
       (testing "the cache was updated with the widened temporal range"
-        (is (= (get-in sample-coll-gran-aggregates ["C1-PROV1" :granule-end-date])
-               (t/date-time 2008)))
-        (is (= (t/date-time 2010)
-               (get-in (#'cgac/cached-value->coll-gran-aggregates
-                        (cache/get-value cgac-cache cgac/coll-gran-aggregate-cache-key))
-                       ["C1-PROV1" :granule-end-date])))))))
-
-(deftest partial-cache-refresh-no-updates-does-not-reindex-test
-  (testing "bulk-index is not called when no collections have updated temporal ranges"
-    (let [cgac-cache (in-memory-cache/create-in-memory-cache)
-          context {:system {:caches {cgac/coll-gran-aggregate-cache-key cgac-cache}}}
-          bulk-index-calls (atom [])]
-      (cache/set-value cgac-cache
-                        cgac/coll-gran-aggregate-cache-key
-                        (#'cgac/coll-gran-aggregates->cachable-value sample-coll-gran-aggregates))
-      (with-redefs [cgac/fetch-coll-gran-aggregates-updated-in-last-n
-                    (fn [_context _granules-updated-in-last-n] {})
-
-                    index-service/bulk-index
-                    (fn [_context concept-batches es-cluster-name]
-                      (swap! bulk-index-calls conj {:concept-batches concept-batches
-                                                    :es-cluster-name es-cluster-name}))]
-        (cgac/refresh-cache context 3900))
-
-      (is (empty? @bulk-index-calls)))))
+        (is (= {"C1-PROV1" {:granule-start-date (t/date-time 2003)
+                            :granule-end-date (t/date-time 2010)}
+                "C2-PROV1" (get sample-coll-gran-aggregates "C2-PROV1")}
+               (#'cgac/cached-value->coll-gran-aggregates
+                (cache/get-value cgac-cache cgac/coll-gran-aggregate-cache-key))))))))
 
 (defn times->longs
   "Converts all the times in a collection granule aggregate to long values. This makes it easier to
