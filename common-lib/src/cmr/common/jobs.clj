@@ -18,7 +18,7 @@
   (:import
    (java.time ZoneId)
    (java.util TimeZone)
-   (org.quartz JobExecutionContext Trigger Trigger$TriggerState)
+   (org.quartz JobExecutionContext ObjectAlreadyExistsException Trigger Trigger$TriggerState)
    (org.quartz.impl StdScheduler)))
 
 (defn defjob*
@@ -317,11 +317,26 @@
       (errors/throw-service-error :conflict "Jobs are paused. Resume them before triggering one."))
     (when-not (qs/get-job qz-scheduler job-key)
       (errors/throw-service-error :not-found (format "Job %s is not scheduled." job-key)))
-    ;; A trigger queued behind a running stateful job is lost if a node restarts before it fires.
-    (when (some #(= Trigger$TriggerState/BLOCKED (.getTriggerState qz-scheduler (.getKey ^Trigger %)))
-                (qs/get-triggers-of-job qz-scheduler job-key))
-      (errors/throw-service-error :conflict (format "Job %s is already running." job-key)))
-    (qs/trigger qz-scheduler (qj/key job-key))
+    (let [triggers (qs/get-triggers-of-job qz-scheduler job-key)]
+      ;; A trigger queued behind a running stateful job is lost if a node restarts before it fires.
+      (when (some #(= Trigger$TriggerState/BLOCKED (.getTriggerState qz-scheduler (.getKey ^Trigger %)))
+                  triggers)
+        (errors/throw-service-error :conflict (format "Job %s is already running." job-key)))
+      ;; Another node may already hold the trigger (acquired 30 s ahead); a run fired here would
+      ;; unblock it, and the two runs would overlap.
+      (when (some #(when-let [^java.util.Date next-fire (.getNextFireTime ^Trigger %)]
+                     (< (- (.getTime next-fire) (System/currentTimeMillis)) 60000))
+                  triggers)
+        (errors/throw-service-error :conflict (format "Job %s starts within a minute." job-key))))
+    (try
+      (qs/add-trigger qz-scheduler (qt/build
+                                     (qt/with-identity (qt/key (str job-key ".manual")))
+                                     (qt/for-job (qj/key job-key))
+                                     (qt/start-now)))
+      ;; Quartz deletes the one-shot trigger when its run ends, so its fixed key rejects a second
+      ;; trigger until then.
+      (catch ObjectAlreadyExistsException _
+        (errors/throw-service-error :conflict (format "Job %s is already running." job-key))))
     (info (format "Triggered job %s." job-key))))
 
 ;; A scheduler that does not track or run jobs
