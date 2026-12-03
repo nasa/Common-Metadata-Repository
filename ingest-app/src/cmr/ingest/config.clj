@@ -27,6 +27,18 @@
   {:default 90
    :type Long})
 
+(defconfig granule-bulk-cleanup-batch-size
+  "The number of bulk_update_gran_status rows the granule bulk update task cleanup deletes per
+  committed statement."
+  {:default 5000
+   :type Long})
+
+(defconfig granule-bulk-cleanup-max-run-seconds
+  "How long one granule bulk update task cleanup run may keep deleting. The next run continues
+  where it stopped."
+  {:default 1200
+   :type Long})
+
 (defconfig granule-bulk-update-tasks-max-rows
   "The maximum number of rows from granule_bulk_update_tasks table
   that can be returned"

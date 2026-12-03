@@ -151,11 +151,6 @@
   {:default 86400 ;;24 hours
    :type Long})
 
-(defconfig bulk-granule-task-table-cleanup-interval
-  "Number of seconds between runs of cleanup job"
-  {:default 86400 ;;24 hours
-   :type Long})
-
 (defconfig bulk-update-task-status-update-poll-interval
   "Number of seconds between runs bulk granule task status update jobs."
   {:default 300 ;; 5 minutes
@@ -269,7 +264,8 @@
     :daily-at-hour-and-minute [13 20]}
 
    {:job-type BulkGranUpdateTaskCleanup
-    :interval (bulk-granule-task-table-cleanup-interval)}
+    ;; Fixed time so startups don't trigger it; 03:20 UTC misses the evening and morning peaks.
+    :daily-at-hour-and-minute [3 20]}
 
    {:job-type BulkGranTaskStatusUpdatePoll
     :interval (bulk-update-task-status-update-poll-interval)}])

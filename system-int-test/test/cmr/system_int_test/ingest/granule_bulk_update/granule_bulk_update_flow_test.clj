@@ -379,8 +379,14 @@
                                  update1
                                  (assoc bulk-update-options :accept-format :xml :raw? true)))
               _ (qb-side-api/wait-for-terminal-states)
-              _ (ingest/cleanup-bulk-granule-update-tasks)
-              _ (qb-side-api/wait-for-terminal-states)
+              _ (dev-sys-util/eval-in-dev-sys
+                 `(ingest-config/set-granule-bulk-cleanup-batch-size! 1))
+              _ (try
+                  (ingest/cleanup-bulk-granule-update-tasks)
+                  (qb-side-api/wait-for-terminal-states)
+                  (finally
+                    (dev-sys-util/eval-in-dev-sys
+                     `(ingest-config/set-granule-bulk-cleanup-batch-size! 5000))))
               _ (dev-sys-util/clear-current-time!)
               update2-response (ingest/parse-bulk-update-body
                                 :xml

@@ -240,22 +240,62 @@
  [context]
  (get-in context [:system :db]))
 
+(def ^:private cleanup-batch-pause-ms
+  "Pause after each full batch of deleted granule statuses, to spread out the redo."
+  200)
+
+(defn- old-complete-task-ids
+  "Returns the ids of COMPLETE tasks older than min-age-days, oldest first."
+  [db min-age-days]
+  (map :task_id
+       (sql-utils/query db [(str "SELECT task_id FROM granule_bulk_update_tasks "
+                                 "WHERE status = 'COMPLETE' AND created_at < SYSDATE - ? "
+                                 "ORDER BY created_at")
+                            min-age-days])))
+
+(defn- delete-granule-status-batch!
+  "Deletes and commits up to batch-size granule statuses of the task. Returns the number deleted."
+  [db task-id batch-size]
+  (first (jdbc/execute! db ["DELETE FROM bulk_update_gran_status WHERE task_id = ? AND ROWNUM <= ?"
+                            task-id batch-size])))
+
+(defn- delete-task!
+  [db task-id]
+  (jdbc/execute! db ["DELETE FROM granule_bulk_update_tasks WHERE task_id = ?" task-id]))
+
 (defn cleanup-bulk-granule-tasks
-  "Run a delete operation in the database to delete bulk granule update
-  tasks older than the retention period."
+  "Deletes COMPLETE granule bulk update tasks older than the retention period, oldest first,
+  removing each task's granule statuses in committed batches before the task row. Stops at the
+  run time limit; the next run continues from there."
   [context]
-  (try
-    ;; Deletes will cascade to granule_bulk_update_tasks
-    (jdbc/delete!
-     (context->db context)
-     :granule_bulk_update_tasks
-     ["STATUS = 'COMPLETE' AND CREATED_AT < SYSDATE - ?"
-      (config/granule-bulk-cleanup-minimum-age)])
-    (catch Exception e
-      (error "Exception caught while attempting to clean up granule bulk update task table: " e)
-      (errors/throw-service-error :invalid-data
-                                  [(str "Error cleaning up bulk granule update task table "
-                                        (.getMessage e))]))))
+  (let [db (context->db context)
+        batch-size (config/granule-bulk-cleanup-batch-size)
+        start (System/currentTimeMillis)
+        deadline (+ start (* 1000 (config/granule-bulk-cleanup-max-run-seconds)))
+        task-ids (vec (old-complete-task-ids db (config/granule-bulk-cleanup-minimum-age)))
+        tasks-deleted (volatile! 0)
+        statuses-deleted (volatile! 0)]
+    (try
+      (loop [i 0]
+        (when (and (< i (count task-ids))
+                   (< (System/currentTimeMillis) deadline))
+          (let [task-id (nth task-ids i)
+                deleted (delete-granule-status-batch! db task-id batch-size)]
+            (vswap! statuses-deleted + deleted)
+            (if (< deleted batch-size)
+              (do
+                (delete-task! db task-id)
+                (vswap! tasks-deleted inc)
+                (recur (inc i)))
+              (do
+                (Thread/sleep cleanup-batch-pause-ms)
+                (recur i))))))
+      (finally
+        (info (format (str "Granule bulk update task cleanup deleted %d of %d eligible tasks "
+                           "and %d granule statuses in %d ms.")
+                      @tasks-deleted (count task-ids) @statuses-deleted
+                      (- (System/currentTimeMillis) start)))))))
+
 (defn-timed get-granule-tasks-by-provider
   "Returns granule bulk update tasks by provider"
   [context provider-id params]
