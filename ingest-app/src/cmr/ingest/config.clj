@@ -44,6 +44,12 @@
   {:default 1000
    :type Long})
 
+(defconfig granule-bulk-cleanup-batch-pause-ms
+  "Milliseconds the granule bulk update task cleanup waits after each full batch, to slow the redo
+  it writes if the archiver falls behind."
+  {:default 0
+   :type Long})
+
 (defconfig granule-bulk-cleanup-max-run-seconds
   "How long one granule bulk update task cleanup run may keep deleting. The next run continues
   where it stopped."

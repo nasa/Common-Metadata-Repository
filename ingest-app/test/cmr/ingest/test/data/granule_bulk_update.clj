@@ -67,7 +67,6 @@
          (swap! store #(apply dissoc % task-ids))
          (swap! deletes conj [:tasks (vec task-ids)])
          (count task-ids))
-       #'granule-bulk-update/cleanup-batch-pause-ms 0
        #'config/granule-bulk-cleanup-batch-size (constantly batch-size)
        #'config/granule-bulk-cleanup-page-size (constantly page-size)
        #'config/granule-bulk-cleanup-max-run-seconds (constantly max-run-seconds)}
@@ -107,4 +106,7 @@
   (testing "rejects settings out of range"
     (is (thrown? IllegalArgumentException (run-cleanup {} {:batch-size 0})))
     (is (thrown? IllegalArgumentException (run-cleanup {} {:max-run-seconds 0})))
-    (is (thrown? IllegalArgumentException (run-cleanup {} {:page-size 1001})))))
+    (is (thrown? IllegalArgumentException (run-cleanup {} {:page-size 1001})))
+    (is (thrown? IllegalArgumentException
+                 (with-redefs [config/granule-bulk-cleanup-batch-pause-ms (constantly -1)]
+                   (run-cleanup {} {}))))))
