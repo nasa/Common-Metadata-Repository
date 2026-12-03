@@ -126,10 +126,12 @@ networks:
 
 ### docker-compose.yml for ES 8.19.17+ for NON-GRAN CLUSTER for local runs
 
+Here is an example using 8.19.26:
+
 ```
 services:
   elasticsearch:
-    image: elasticsearch:8.19.17
+    image: elasticsearch:8.19.26
     ports:
       - 9211:9200
       - 9301:9300
@@ -148,7 +150,7 @@ services:
     container_name: cmr-kibana
     depends_on:
       - elasticsearch
-    image: docker.elastic.co/kibana/kibana:8.19.17
+    image: docker.elastic.co/kibana/kibana:8.19.26
     ports:
       - 5602:5601
     environment:
