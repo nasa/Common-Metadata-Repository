@@ -5,7 +5,7 @@
    [cmr.acl.acl-fetcher :as acl-fetcher]
    [cmr.common.config :as cfg :refer [defconfig]]
    [cmr.common.jobs :as jobs :refer [def-stateful-job]]
-   [cmr.common.log :refer (info)]
+   [cmr.common.log :refer (error info)]
    [cmr.ingest.data.bulk-update :as bulk-update]
    [cmr.ingest.data.granule-bulk-update :as granule-bulk-update]
    [cmr.ingest.data.ingest-events :as ingest-events]
@@ -166,17 +166,19 @@
    :type Long})
 
 (defn- bulk-granule-task-table-cleanup-time
-  "Returns the configured [hour minute] of the daily cleanup, failing startup if either is out of
-  range."
+  "Returns the configured [hour minute] of the daily cleanup, or 3:20 if either is out of range."
   []
   (let [hour (bulk-granule-task-table-cleanup-hour)
         minute (bulk-granule-task-table-cleanup-minute)]
-    ;; Otherwise a bad time only fails inside scheduler start, which logs it and skips later jobs.
-    (when-not (and (<= 0 hour 23) (<= 0 minute 59))
-      (throw (IllegalArgumentException.
-              (format "Bulk granule task cleanup time must be a valid UTC hour and minute, got %s:%s"
-                      hour minute))))
-    [hour minute]))
+    (if (and (<= 0 hour 23) (<= 0 minute 59))
+      [hour minute]
+      ;; Not skipped: a job left out of the list keeps its old trigger in the clustered store, and a
+      ;; bad time thrown inside scheduler start skips the jobs after it.
+      (do
+        (error (format (str "Bulk granule task cleanup time %s:%s is not a valid UTC hour and "
+                            "minute; using 3:20.")
+                       hour minute))
+        [3 20]))))
 
 (defconfig bulk-update-task-status-update-poll-interval
   "Number of seconds between runs bulk granule task status update jobs."
@@ -253,8 +255,6 @@
 (defn jobs
   "A list of jobs for ingest"
   []
-  ;; Otherwise a bad cleanup setting fails each cleanup run, or quietly stops the status poll.
-  (granule-bulk-update/validate-cleanup-settings!)
   [{:job-type ReindexCollectionPermittedGroups
     :interval REINDEX_COLLECTION_PERMITTED_GROUPS_INTERVAL}
 

@@ -591,6 +591,8 @@
   "Finds incomplete bulk granule update tasks and marks them as complete if
   no granules remain to be processed."
   [context]
+  ;; Outside the try, which only logs at debug, so a bad setting fails the poll visibly.
+  (data-granule-bulk-update/validate-incomplete-cleanup-age!)
   (try
     (doseq [task (data-granule-bulk-update/get-incomplete-granule-task-ids context)]
       (try
