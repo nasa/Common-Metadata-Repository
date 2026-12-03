@@ -19,6 +19,22 @@
 (use-fixtures :each (ingest/reset-fixture {"provguid1" "PROV1"
                                            "provguid2" "PROV2"}))
 
+(defn- task-names
+  [provider-id]
+  (map :name (:tasks (ingest/granule-bulk-update-tasks provider-id))))
+
+(defn- wait-for-task-names-without
+  "Polls the provider's granule bulk update task names until none starts with prefix, for up to
+  30 seconds, and returns the last names seen."
+  [provider-id prefix]
+  (loop [tries 60]
+    (let [names (task-names provider-id)]
+      (if (or (zero? tries) (not-any? #(string/starts-with? % prefix) names))
+        names
+        (do
+          (Thread/sleep 500)
+          (recur (dec tries)))))))
+
 (deftest granule-bulk-update-workflow-test
   (let [bulk-update-options {:token (e/login (s/context) "user1")}
         ;; collection on PROV1
@@ -357,7 +373,7 @@
                 (is (= 404 status))
                 (is (= ["Granule bulk update task with task id [12345] could not be found."]
                        errors))))))))
-    (testing "Granule bulk cleanup jobs deletes old tasks"
+    (testing "Granule bulk cleanup job deletes old tasks"
       (s/only-with-real-database
         (let [bulk-update-options {:token (e/login (s/context) "user1")}
               update1 {:name "an old update"
@@ -369,36 +385,47 @@
                        :operation "UPDATE_FIELD"
                        :update-field "OPeNDAPLink"
                        :updates [["SC:coll2:30500513" "https://please-do-not-delete-me"]]}
-              ;; Intentionally made the following call verbose to make sure we are parsing xml.
-              ;; Freeze time so the update tasks will be old enough to be marked complete.
-              _ (dev-sys-util/freeze-time! "2019-01-01T10:00:00Z")
-              update1-response (ingest/parse-bulk-update-body
-                                :xml
-                                (ingest/bulk-update-granules
-                                 "PROV1"
-                                 update1
-                                 (assoc bulk-update-options :accept-format :xml :raw? true)))
-              _ (qb-side-api/wait-for-terminal-states)
-              _ (dev-sys-util/eval-in-dev-sys
-                 `(ingest-config/set-granule-bulk-cleanup-batch-size! 1))
-              _ (try
-                  (ingest/cleanup-bulk-granule-update-tasks)
-                  (qb-side-api/wait-for-terminal-states)
-                  (finally
-                    (dev-sys-util/eval-in-dev-sys
-                     `(ingest-config/set-granule-bulk-cleanup-batch-size! 5000))))
-              _ (dev-sys-util/clear-current-time!)
-              update2-response (ingest/parse-bulk-update-body
-                                :xml
-                                (ingest/bulk-update-granules
-                                 "PROV1"
-                                 update2
-                                 (assoc bulk-update-options :accept-format :xml :raw? true)))
-              granule-tasks (:tasks (ingest/granule-bulk-update-tasks "PROV1" :json))]
+              ;; Intentionally verbose to make sure we are parsing xml.
+              bulk-update! (fn [update]
+                             (ingest/parse-bulk-update-body
+                              :xml
+                              (ingest/bulk-update-granules
+                               "PROV1"
+                               update
+                               (assoc bulk-update-options :accept-format :xml :raw? true))))
+              batch-size (dev-sys-util/eval-in-dev-sys
+                          `(ingest-config/granule-bulk-cleanup-batch-size))
+              ;; Freeze time so the first task is past the retention period.
+              old-task (do
+                         (dev-sys-util/freeze-time! "2019-01-01T10:00:00Z")
+                         (try
+                           (bulk-update! update1)
+                           (finally
+                             (dev-sys-util/clear-current-time!))))]
+          (is (= 200 (:status old-task)))
+          (is (= 200 (:status (bulk-update! update2))))
           (qb-side-api/wait-for-terminal-states)
-          (is (empty? (filter #(and (string/starts-with? (:name %) "an old update")
-                                    (= (:status %) "COMPLETE"))
-                              granule-tasks)))
-          (is (some? (filter #(and (string/starts-with? (:name %) "a much newer update")
-                                   (= (:status %) "COMPLETE"))
-                             granule-tasks))))))))
+          ;; The status poll skips tasks past the incomplete age, so widen it to complete the old task.
+          (let [incomplete-age (dev-sys-util/eval-in-dev-sys
+                                `(ingest-config/granule-bulk-cleanup-incomplete-minimum-age))]
+            (dev-sys-util/eval-in-dev-sys
+             `(ingest-config/set-granule-bulk-cleanup-incomplete-minimum-age! 100000))
+            (try
+              (ingest/update-granule-bulk-update-task-statuses)
+              (finally
+                (dev-sys-util/eval-in-dev-sys
+                 `(ingest-config/set-granule-bulk-cleanup-incomplete-minimum-age! ~incomplete-age)))))
+          (is (= "COMPLETE"
+                 (:task-status (ingest/granule-bulk-update-task-status (:task-id old-task)))))
+          ;; Batch size 1 runs the batch delete several times on Oracle; unit tests check batching.
+          (dev-sys-util/eval-in-dev-sys
+           `(ingest-config/set-granule-bulk-cleanup-batch-size! 1))
+          (try
+            (ingest/cleanup-bulk-granule-update-tasks)
+            (let [names (wait-for-task-names-without "PROV1" "an old update")]
+              (is (not-any? #(string/starts-with? % "an old update") names))
+              (is (some #(string/starts-with? % "a much newer update") names)))
+            (is (= 404 (:status (ingest/granule-bulk-update-task-status (:task-id old-task)))))
+            (finally
+              (dev-sys-util/eval-in-dev-sys
+               `(ingest-config/set-granule-bulk-cleanup-batch-size! ~batch-size)))))))))

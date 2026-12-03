@@ -40,6 +40,10 @@
   "Quartz job key for EmailSubscriptionProcessing job."
   "EmailSubscriptionProcessing.job")
 
+(def BULK_GRAN_UPDATE_TASK_CLEANUP_JOB_KEY
+  "Quartz job key for BulkGranUpdateTaskCleanup job."
+  "BulkGranUpdateTaskCleanup.job")
+
 (defn acls->provider-id-hashes
   "Converts acls to a map of provider-ids to hashes of the ACLs."
   [acls]
@@ -151,6 +155,29 @@
   {:default 86400 ;;24 hours
    :type Long})
 
+(defconfig bulk-granule-task-table-cleanup-hour
+  "UTC hour of the daily granule bulk update task cleanup."
+  {:default 3
+   :type Long})
+
+(defconfig bulk-granule-task-table-cleanup-minute
+  "Minute past the hour of the daily granule bulk update task cleanup."
+  {:default 20
+   :type Long})
+
+(defn- bulk-granule-task-table-cleanup-time
+  "Returns the configured [hour minute] of the daily cleanup, failing startup if either is out of
+  range."
+  []
+  (let [hour (bulk-granule-task-table-cleanup-hour)
+        minute (bulk-granule-task-table-cleanup-minute)]
+    ;; Otherwise a bad time only fails inside scheduler start, which logs it and skips later jobs.
+    (when-not (and (<= 0 hour 23) (<= 0 minute 59))
+      (throw (IllegalArgumentException.
+              (format "Bulk granule task cleanup time must be a valid UTC hour and minute, got %s:%s"
+                      hour minute))))
+    [hour minute]))
+
 (defconfig bulk-update-task-status-update-poll-interval
   "Number of seconds between runs bulk granule task status update jobs."
   {:default 300 ;; 5 minutes
@@ -189,13 +216,6 @@
   [context]
   (bulk-update/cleanup-old-bulk-update-status context))
 
-(defn trigger-bulk-granule-update-task-table-cleanup
-  "Trigger cleanup of completed bulk granule update tasks that are older than the configured age"
-  [context]
-  (ingest-events/publish-gran-bulk-update-event
-   context
-   (ingest-events/granule-bulk-update-task-cleanup-event)))
-
 (defn trigger-autocomplete-suggestions-reindex
   "Triggers an autocomplete reindex for all providers followed by a prune to remove stale suggestions."
   [context]
@@ -215,8 +235,8 @@
   (bulk-update-status-table-cleanup {:system system}))
 
 (def-stateful-job BulkGranUpdateTaskCleanup
-  [_ system]
-  (granule-bulk-update/cleanup-bulk-granule-tasks {:system system}))
+  [ctx system]
+  (granule-bulk-update/cleanup-bulk-granule-tasks {:system system} #(jobs/shutting-down? ctx)))
 
 (def-stateful-job EmailSubscriptionProcessing
   [_ system]
@@ -233,6 +253,8 @@
 (defn jobs
   "A list of jobs for ingest"
   []
+  ;; Otherwise a bad cleanup setting fails each cleanup run, or quietly stops the status poll.
+  (granule-bulk-update/validate-cleanup-settings!)
   [{:job-type ReindexCollectionPermittedGroups
     :interval REINDEX_COLLECTION_PERMITTED_GROUPS_INTERVAL}
 
@@ -264,8 +286,10 @@
     :daily-at-hour-and-minute [13 20]}
 
    {:job-type BulkGranUpdateTaskCleanup
-    ;; Fixed time so startups don't trigger it; 03:20 UTC misses the evening and morning peaks.
-    :daily-at-hour-and-minute [3 20]}
+    :job-key BULK_GRAN_UPDATE_TASK_CLEANUP_JOB_KEY
+    ;; A daily time rather than an interval, so ingest startups don't trigger it.
+    :daily-at-hour-and-minute (bulk-granule-task-table-cleanup-time)
+    :time-zone "UTC"}
 
    {:job-type BulkGranTaskStatusUpdatePoll
     :interval (bulk-update-task-status-update-poll-interval)}])

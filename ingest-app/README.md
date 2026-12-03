@@ -319,7 +319,7 @@ curl -i -XPOST -H "Echo-Token: XXXX" %CMR-ENDPOINT%/jobs/cleanup-expired-collect
 
 ### <a name="trigger-granule-task-cleanup-job"></a> Run Bulk Granule Update Task Cleanup Job
 
-Removes bulk granule update tasks that are in COMPLETE state, and are at least 90 days old
+Runs the daily cleanup job now, on one ingest node. It removes bulk granule update tasks that are at least 90 days old, finished or not, in time-limited batches, so a large backlog takes more than one run. Returns 409 if jobs are paused or a cleanup is already running. An ingest node starting up reschedules the job and drops a pending trigger, so trigger it after a deploy, not during one.
 ```bash
 curl -i -XPOST -H "Echo-Token: XXXX" %CMR-ENDPOINT%/jobs/trigger-granule-task-cleanup-job
 ```
