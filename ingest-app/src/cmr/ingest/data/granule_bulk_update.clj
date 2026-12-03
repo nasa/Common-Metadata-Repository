@@ -261,7 +261,7 @@
 (defn- old-task-id-page
   "Returns up to page-size ids of tasks with the given status that are older than age-days."
   [db status age-days page-size timeout-secs]
-  ;; The index holds SYS_EXTRACT_UTC(created_at), so only a UTC comparison can range-scan it.
+  ;; The index holds SYS_EXTRACT_UTC(created_at); other age comparisons check each table row.
   (map :task_id
        (jdbc/query db [{:timeout timeout-secs}
                        (str "SELECT /*+ INDEX(t gbut_status_created_i) */ task_id "
@@ -414,7 +414,7 @@
   "Returns the ids of IN_PROGRESS granule bulk update tasks younger than the cleanup age for
   such tasks, so the status poll normally skips tasks cleanup is deleting."
   [context]
-  ;; The index holds SYS_EXTRACT_UTC(created_at), so only a UTC comparison can range-scan it.
+  ;; The index holds SYS_EXTRACT_UTC(created_at); other age comparisons check each table row.
   (map :task_id
        (sql-utils/query (context->db context)
                         [(str "SELECT /*+ INDEX(t gbut_status_created_i) */ task_id "
