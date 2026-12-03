@@ -240,10 +240,6 @@
  [context]
  (get-in context [:system :db]))
 
-(def ^:private cleanup-batch-pause-ms
-  "Pause after each full batch of deleted granule statuses, to spread out the redo."
-  200)
-
 (defn- now-ms [] (System/currentTimeMillis))
 
 (defn- execute-with-timeout!
@@ -316,6 +312,10 @@
                            (config/granule-bulk-cleanup-minimum-age)}]
     (validate-positive! env-var value))
   (validate-incomplete-cleanup-age!)
+  (when (neg? (config/granule-bulk-cleanup-batch-pause-ms))
+    (throw (IllegalArgumentException.
+            (str "CMR_GRANULE_BULK_CLEANUP_BATCH_PAUSE_MS must be at least 0, got "
+                 (config/granule-bulk-cleanup-batch-pause-ms)))))
   ;; Oracle allows at most 1000 values in an IN list.
   (when (> (config/granule-bulk-cleanup-page-size) 1000)
     (throw (IllegalArgumentException.
@@ -334,6 +334,7 @@
    (let [db (context->db context)
          batch-size (config/granule-bulk-cleanup-batch-size)
          page-size (config/granule-bulk-cleanup-page-size)
+         pause-ms (config/granule-bulk-cleanup-batch-pause-ms)
          max-run-seconds (config/granule-bulk-cleanup-max-run-seconds)
          complete-age (config/granule-bulk-cleanup-minimum-age)
          incomplete-age (config/granule-bulk-cleanup-incomplete-minimum-age)
@@ -358,7 +359,7 @@
                                        (vswap! statuses-deleted + deleted)
                                        (or (< deleted batch-size)
                                            (do
-                                             (Thread/sleep cleanup-batch-pause-ms)
+                                             (Thread/sleep (long pause-ms))
                                              (recur)))))))]
      (try
        (loop []
