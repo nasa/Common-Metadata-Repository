@@ -180,7 +180,7 @@
          (concat concept-id-revision-id-tuples [:transaction? false])))
 
 (def ^:private max-in-list-size
-  "Most items in one IN list."
+  "Maximum number of items in one IN list."
   64)
 
 (defn- in-list-batches

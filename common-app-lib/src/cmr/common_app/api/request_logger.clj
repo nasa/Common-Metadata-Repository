@@ -89,6 +89,10 @@
           (util/remove-nil-keys))
       data)))
 
+(def ^:private hash-chunk-length
+  "Number of characters encoded at a time when hashing a response body."
+  8192)
+
 (defn- md5-and-sha1
   "Returns the hex MD5 and SHA-1 digests of text, encoding it a chunk at a time
    instead of copying the whole string into a byte array."
@@ -96,7 +100,7 @@
   (let [md5 (MessageDigest/getInstance "MD5")
         sha1 (MessageDigest/getInstance "SHA-1")
         length (.length text)
-        buffer (char-array (min length 8192))]
+        buffer (char-array (min length hash-chunk-length))]
     ;; Default charset matches the String.getBytes the digest library used, so header values are unchanged.
     (with-open [writer (OutputStreamWriter.
                         (DigestOutputStream. (DigestOutputStream. (OutputStream/nullOutputStream) md5) sha1)
