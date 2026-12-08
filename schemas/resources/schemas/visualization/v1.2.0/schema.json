@@ -1494,7 +1494,7 @@
               "required": ["StandardOrNRTExternalIdentifier", "BestAvailableExternalIdentifier", "GIBSTitle", "WorldviewTitle", "WorldviewSubtitle"]
             },
             "ProductMetadata": {
-              "$comment": "Table 3.1 2 in GIBS Imagery Provider ICD, Revision B, Fields at this level are all defined in ICD Table 3.1 2, excepted ones with their own inline comment(s), from https://wiki.earthdata.nasa.gov/download/attachments/197006592/LayerMetadata_v1.0-0.json and ones with prefix ows: and wmts:, which are from OGC OWS and WMTS xsd files and ones commented as Experimental, which are based on discussions with stakeholders. Line 10,12-23,33,38  in umm-vis_v1.1.0_fields_check_mark_required_20250909.xlsx",
+              "$comment": "Table 3.1 2 in GIBS Imagery Provider ICD, Revision B, Fields at this level are all defined in ICD Table 3.1 2, except ones with their own inline comment(s), from https://wiki.earthdata.nasa.gov/download/attachments/197006592/LayerMetadata_v1.0-0.json and ones with prefix ows: and wmts:, which are from OGC OWS and WMTS xsd files and ones commented as Experimental, which are based on discussions with stakeholders. Line 10,12-23,33,38  in umm-vis_v1.1.0_fields_check_mark_required_20250909.xlsx",
               "description": "Fields within the GIBS visualization product metadata model that can be directly traced to items found in the underlying dataset and/or parameter metadata or are descriptions of the visualization process/product.",
               "type": "object",
               "additionalProperties": false,
