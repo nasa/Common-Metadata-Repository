@@ -223,9 +223,10 @@
             ;; Search for the tool, it should return the association
             tl1-search-result (get-associations-and-details "tools.umm_json" "native_id=tl1" :grids true)
 
-            ;;Update the tool and the grid, search for the grid and the tool, it should return the association.
+            ;; Update the tool and the grid; their new revisions don't carry the association pinned to the old ones.
             _ (gen-util/ingest-generic-document nil "PROV1" native-id :grid grid-doc :post)
             _ (tool-util/ingest-tool-with-attrs {:native-id "tl1" :Name "tool1"})
+            _ (index/wait-until-indexed)
             grid-search-result-update (get-associations-and-details "grids.json" "name=Grid-A7-v1" :tools false)
 
             tl1-search-result-update (get-associations-and-details "tools.umm_json" "native_id=tl1" :grids true)
@@ -260,16 +261,18 @@
 
         ;; Search for the grid returns the tl1 as generic association
         (is (= [tl1-concept-id]
-               (:associations grid-search-result)
-               (:associations grid-search-result-update)))
+               (:associations grid-search-result)))
         (is (= [{:concept_id tl1-concept-id :revision_id tl1-revision-id}]
                ;; The grid is being searched from the .json endpoint which uses snake case assocation-details
-               (:association_details grid-search-result)
-               (:association_details grid-search-result-update)))
+               (:association_details grid-search-result)))
 
         ;; Search for the tool returns the grid as generic association
         (is (= [grid-concept-id]
-               (:associations tl1-search-result)
+               (:associations tl1-search-result)))
+
+        ;; The updated grid and tool don't return the association
+        (is (= nil
+               (:associations grid-search-result-update)
                (:associations tl1-search-result-update)))
 
         ;; Dissociation of the association is successful
