@@ -14,7 +14,7 @@
 (defmethod results-helper/elastic-result+metadata->umm-json-item :subscription
   [_concept-type elastic-result metadata]
   {:meta (results-helper/elastic-result->meta :subscription elastic-result)
-   :umm (json/decode metadata)})
+   :umm (results-helper/encoded-json metadata)})
 
 (defmethod elastic-results/elastic-results->query-results [:subscription :umm-json-results]
   [context query elastic-results]

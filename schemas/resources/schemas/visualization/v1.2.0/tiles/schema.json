@@ -27,7 +27,7 @@
               "$ref": "definitions.json#/definitions/IdentifierType"
             },
             "BestAvailableExternalIdentifier": {
-              "description": "The visualization product's external identifier used for acces sing the \"best available\" visualizations through GIBS APIs.",
+              "description": "The visualization product's external identifier used for accessing the \"best available\" visualizations through GIBS APIs.",
               "$ref": "definitions.json#/definitions/IdentifierType"
             },
             "GIBSTitle": {
@@ -46,7 +46,7 @@
         },
 
         "ProductMetadata": {
-          "$comment": "Table 3.1 2 in GIBS Imagery Provider ICD, Revision B, Fields at this level are all defined in ICD Table 3.1 2, exceptd ones with their own inline comment(s), from https://wiki.earthdata.nasa.gov/download/attachments/197006592/LayerMetadata_v1.0-0.json and ones with prefix ows: and wmts:, which are from OGC OWS and WMTS xsd files and ones commented as Experimental, which are based on discussions with stakeholders.",
+          "$comment": "Table 3.1 2 in GIBS Imagery Provider ICD, Revision B, Fields at this level are all defined in ICD Table 3.1 2, excepted ones with their own inline comment(s), from https://wiki.earthdata.nasa.gov/download/attachments/197006592/LayerMetadata_v1.0-0.json and ones with prefix ows: and wmts:, which are from OGC OWS and WMTS xsd files and ones commented as Experimental, which are based on discussions with stakeholders.",
           "description": "Fields within the GIBS visualization product metadata model that can be directly traced to items found in the underlying dataset and/or parameter metadata or are descriptions of the visualization process/product.",
           "type": "object",
           "additionalProperties": false,
@@ -122,7 +122,7 @@
             "DataDayBreak": {
               "description": "The time of day (UTC) at which the \"data day\" changes for a data granule being visualized.",
               "type": "string",
-              "pattern": "^[0-2][0-3]:[0-5][0-9]:[0-5][0-9]Z$"
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$"
             },
             "VisualizationLatency": {
               "description": "The approximate latency between the end of data acquisition and visualization file availability for GIBS to ingest. This value may be minutes, hours, or days, depending on the appropriate units. A value of 'N/A' may be provided if not applicable (e.g. static historical products)",
@@ -143,7 +143,7 @@
               ]
             },
             "TemporalCoverage": {
-              "description": "A time interval specifying the start , end, and duration of the visualization products that will be generated. The ISO 8601 interval notation (PnYnMnDTnHnMnS) is used to specify the durat ion between images. For example, a product that is generated every day within 2013 would have the following temporal coverage: 2013-01-01/2013-12-31/P1D. If a layer has discontinuous ranges, they should be provided in a comma-separated list. Visualization products that have a nonstatic end-date should provide only the start date and interval (e.g. 2013-01-01/P1D). Note that files which represent a 5-day average, but are generated daily, would have a period of P1D.",
+              "description": "A time interval specifying the start, end, and duration of the visualization products that will be generated. The ISO 8601 interval notation (PnYnMnDTnHnMnS) is used to specify the duration between images. For example, a product that is generated every day within 2013 would have the following temporal coverage: 2013-01-01/2013-12-31/P1D. If a layer has discontinuous ranges, they should be provided in a comma-separated list. Visualization products that have a nonstatic end-date should provide only the start date and interval (e.g. 2013-01-01/P1D). Note that files which represent a 5-day average, but are generated daily, would have a period of P1D.",
               "$comment": "A pattern for full matching of iso 8601 can be overkill. More discussion with stakeholders about pattern detail is needed.",
               "type": "string",
               "minLength": 3
@@ -208,7 +208,7 @@
               "description": "The visualization layer’s measurement category",
               "type": "string",
               "minLength": 1,
-              "maxlenght": 256
+              "maxLength": 256
             },
             "LayerPeriod": {
               "$comment": "LayerMetadata v1.0-0",
@@ -388,7 +388,7 @@
               },
               "minItems": 1
             },
-            "ows:DatasetDescriptionSummary ": {
+            "ows:DatasetDescriptionSummary": {
               "$comment": "http://schemas.opengis.net/ows/1.1.0/owsContents.xsd",
               "description": "Metadata describing zero or more unordered subsidiary datasets available from this server.",
               "type": "array",
@@ -485,7 +485,7 @@
           "enum": ["Full-Color RGB", "Full-Color RGBA", "Indexed RGBA", "Indexed Grayscale", "Hybrid RGBA", "N/A"]
         },
         "SourceNoDataIndexOrRGB": {
-          "description": "The palette entry index that is designated as the \"No Data\" value in the associated colormap for raster visualization produc ts with a Source Color Model value of 'Indexed RGBA', 'Hybrid RGBA', or 'Indexed Grayscale’ OR The RGB value to be used as \"No Data\" value for raster visualization products with a Source Color Model value of 'Full-Color RGB' or 'Full-Color RGBA'.",
+          "description": "The palette entry index that is designated as the \"No Data\" value in the associated colormap for raster visualization products with a Source Color Model value of 'Indexed RGBA', 'Hybrid RGBA', or 'Indexed Grayscale’ OR The RGB value to be used as \"No Data\" value for raster visualization products with a Source Color Model value of 'Full-Color RGB' or 'Full-Color RGBA'.",
           "type": ["integer", "string"]
         },
         "SourceCoverage": {
@@ -497,7 +497,7 @@
         "OutputProjection": {
           "description": "The EPSG code identifying the projection of the output visualization product generated and served by GIBS.",
           "type": "string",
-          "$comment": "Table 4.1.7-1 in in GIBS Imagery Provider ICD, Revision B",
+          "$comment": "Table 4.1.7-1 in GIBS Imagery Provider ICD, Revision B",
           "enum": ["EPSG:4326", "EPSG:3413", "EPSG:3031"]
         },
         "OutputResolution": {
@@ -536,7 +536,7 @@
         },
         "Regridding": {
           "$comment": "Experimental. From discussion with Jeff Hall, author of classic IDL-based tools for browse image generation.",
-          "description": "How regridding is done. Ddescribe what source grid and output grid are",
+          "description": "How regridding is done. Describe what source grid and output grid are",
           "type": "object",
           "properties": {
             "Source": {
@@ -577,7 +577,7 @@
         },
         "QualityFlag": {
           "$comment": "Experimental. From discussion with Jeff Hall, author of classic IDL-based tools for browse image generation.",
-          "description": "Descibe filtering, mask, etc.",
+          "description": "Describe filtering, mask, etc.",
           "type": "string"
         },
         "ColorMapAlt": {

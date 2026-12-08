@@ -40,6 +40,12 @@
   {:default 200
    :type Long})
 
+(defconfig parallel-chunk-threads
+  "Maximum number of chunks one get-concepts or get-latest-concepts call fetches at once, each on
+   its own database connection."
+  {:default 2
+   :type Long})
+
 (defconfig result-set-fetch-size
   "Gets the setting for query fetch-size (number of rows to fetch at once)"
   {:default 200

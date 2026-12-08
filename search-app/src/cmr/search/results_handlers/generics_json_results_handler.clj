@@ -108,7 +108,7 @@
   (defmethod results-helper/elastic-result+metadata->umm-json-item doseq-concept-type
     [concept-type elastic-result metadata]
     {:meta (results-helper/elastic-result->meta doseq-concept-type elastic-result)
-     :umm (json/decode metadata)})
+     :umm (results-helper/encoded-json metadata)})
 
   (defmethod er-to-qr/elastic-results->query-results [doseq-concept-type :umm-json-results]
     [context query elastic-results]
