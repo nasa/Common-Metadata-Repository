@@ -240,22 +240,146 @@
  [context]
  (get-in context [:system :db]))
 
+(defn- now-ms [] (System/currentTimeMillis))
+
+(defn- execute-with-timeout!
+  "Runs one statement in its own committed transaction, cancelled after timeout-secs. Returns the
+  update count."
+  [db sql params timeout-secs]
+  (jdbc/with-db-transaction [conn db]
+    (with-open [^java.sql.PreparedStatement stmt
+                (jdbc/prepare-statement (jdbc/db-connection conn) sql :timeout timeout-secs)]
+      (doseq [[i value] (map-indexed vector params)]
+        (.setObject stmt (int (inc i)) value))
+      ;; executeUpdate, not java.jdbc's executeBatch, which Oracle runs without the timeout.
+      (.executeUpdate stmt))))
+
+(defn- in-list
+  [values]
+  (string/join "," (repeat (count values) "?")))
+
+(defn- old-task-id-page
+  "Returns up to page-size ids of tasks with the given status that are older than age-days."
+  [db status age-days page-size timeout-secs]
+  ;; The index holds SYS_EXTRACT_UTC(created_at); other age comparisons check each table row.
+  (map :task_id
+       (jdbc/query db [{:timeout timeout-secs}
+                       (str "SELECT /*+ INDEX(t gbut_status_created_i) */ task_id "
+                            "FROM granule_bulk_update_tasks t WHERE status = ? "
+                            "AND SYS_EXTRACT_UTC(created_at) < "
+                            "SYS_EXTRACT_UTC(SYSTIMESTAMP) - NUMTODSINTERVAL(?, 'DAY') "
+                            "AND ROWNUM <= ?")
+                       status age-days page-size])))
+
+(defn- delete-granule-status-batch!
+  "Deletes and commits up to batch-size granule statuses of the tasks. Returns the number deleted."
+  [db task-ids batch-size timeout-secs]
+  (execute-with-timeout! db
+                         (str "DELETE FROM bulk_update_gran_status WHERE task_id IN ("
+                              (in-list task-ids) ") AND ROWNUM <= ?")
+                         (conj (vec task-ids) batch-size)
+                         timeout-secs))
+
+(defn- delete-tasks!
+  "Deletes and commits the tasks. Returns the number deleted."
+  [db task-ids timeout-secs]
+  (execute-with-timeout! db
+                         (str "DELETE FROM granule_bulk_update_tasks WHERE task_id IN ("
+                              (in-list task-ids) ")")
+                         (vec task-ids)
+                         timeout-secs))
+
+(defn- validate-positive!
+  [env-var value]
+  (when-not (pos? value)
+    (throw (IllegalArgumentException. (format "%s must be at least 1, got %s" env-var value)))))
+
+(defn validate-incomplete-cleanup-age!
+  "Throws IllegalArgumentException unless the minimum age of unfinished tasks is at least 1."
+  []
+  (validate-positive! "CMR_GRANULE_BULK_CLEANUP_INCOMPLETE_MINIMUM_AGE"
+                      (config/granule-bulk-cleanup-incomplete-minimum-age)))
+
+(defn- validate-cleanup-settings!
+  []
+  (doseq [[env-var value] {"CMR_GRANULE_BULK_CLEANUP_BATCH_SIZE"
+                           (config/granule-bulk-cleanup-batch-size)
+                           "CMR_GRANULE_BULK_CLEANUP_PAGE_SIZE"
+                           (config/granule-bulk-cleanup-page-size)
+                           "CMR_GRANULE_BULK_CLEANUP_MAX_RUN_SECONDS"
+                           (config/granule-bulk-cleanup-max-run-seconds)
+                           "CMR_GRANULE_BULK_CLEANUP_MINIMUM_AGE"
+                           (config/granule-bulk-cleanup-minimum-age)}]
+    (validate-positive! env-var value))
+  (validate-incomplete-cleanup-age!)
+  (when (neg? (config/granule-bulk-cleanup-batch-pause-ms))
+    (throw (IllegalArgumentException.
+            (str "CMR_GRANULE_BULK_CLEANUP_BATCH_PAUSE_MS must be at least 0, got "
+                 (config/granule-bulk-cleanup-batch-pause-ms)))))
+  ;; Oracle allows at most 1000 values in an IN list.
+  (when (> (config/granule-bulk-cleanup-page-size) 1000)
+    (throw (IllegalArgumentException.
+            (str "CMR_GRANULE_BULK_CLEANUP_PAGE_SIZE must be at most 1000, got "
+                 (config/granule-bulk-cleanup-page-size))))))
+
 (defn cleanup-bulk-granule-tasks
-  "Run a delete operation in the database to delete bulk granule update
-  tasks older than the retention period."
-  [context]
-  (try
-    ;; Deletes will cascade to granule_bulk_update_tasks
-    (jdbc/delete!
-     (context->db context)
-     :granule_bulk_update_tasks
-     ["STATUS = 'COMPLETE' AND CREATED_AT < SYSDATE - ?"
-      (config/granule-bulk-cleanup-minimum-age)])
-    (catch Exception e
-      (error "Exception caught while attempting to clean up granule bulk update task table: " e)
-      (errors/throw-service-error :invalid-data
-                                  [(str "Error cleaning up bulk granule update task table "
-                                        (.getMessage e))]))))
+  "Deletes granule bulk update tasks past their retention age a page of tasks at a time: the
+  page's granule statuses in committed batches, then its tasks. Tasks that never completed go
+  first. Stops at the run time limit or when stop? returns true; the next run continues from
+  there."
+  ([context]
+   (cleanup-bulk-granule-tasks context (constantly false)))
+  ([context stop?]
+   (validate-cleanup-settings!)
+   (let [db (context->db context)
+         batch-size (config/granule-bulk-cleanup-batch-size)
+         page-size (config/granule-bulk-cleanup-page-size)
+         pause-ms (config/granule-bulk-cleanup-batch-pause-ms)
+         max-run-seconds (config/granule-bulk-cleanup-max-run-seconds)
+         complete-age (config/granule-bulk-cleanup-minimum-age)
+         incomplete-age (config/granule-bulk-cleanup-incomplete-minimum-age)
+         start (now-ms)
+         deadline (+ start (* 1000 max-run-seconds))
+         tasks-deleted (volatile! 0)
+         statuses-deleted (volatile! 0)
+         outcome (volatile! "more remain")
+         continue? #(and (< (now-ms) deadline) (not (stop?)))
+         ;; So that no statement, e.g. one waiting on a lock, outlasts the run.
+         timeout-secs #(max 1 (quot (- deadline (now-ms)) 1000))
+         next-page #(seq (or (seq (old-task-id-page db "IN_PROGRESS" incomplete-age page-size
+                                                    (timeout-secs)))
+                             (old-task-id-page db "COMPLETE" complete-age page-size
+                                               (timeout-secs))))
+         ;; Returns true once all of the page's statuses are deleted.
+         delete-page-statuses! (fn [page]
+                                 (loop []
+                                   (when (continue?)
+                                     (let [deleted (delete-granule-status-batch!
+                                                    db page batch-size (timeout-secs))]
+                                       (vswap! statuses-deleted + deleted)
+                                       (or (< deleted batch-size)
+                                           (do
+                                             (Thread/sleep (long pause-ms))
+                                             (recur)))))))]
+     (try
+       (loop []
+         (when (continue?)
+           (if-let [page (next-page)]
+             (when (delete-page-statuses! page)
+               (vswap! tasks-deleted + (delete-tasks! db page (timeout-secs)))
+               (recur))
+             (vreset! outcome "nothing left to delete"))))
+       ;; The statement timeouts are the run limit, so hitting one is a normal stop.
+       (catch java.sql.SQLTimeoutException _
+         (vreset! outcome "cancelled a statement at the run time limit; more remain"))
+       (catch Exception e
+         (vreset! outcome "failed")
+         (throw e))
+       (finally
+         (info (format (str "Granule bulk update task cleanup deleted %d tasks and %d granule "
+                            "statuses in %d ms; %s.")
+                       @tasks-deleted @statuses-deleted (- (now-ms) start) @outcome)))))))
+
 (defn-timed get-granule-tasks-by-provider
   "Returns granule bulk update tasks by provider"
   [context provider-id params]
@@ -287,19 +411,17 @@
    (context->db context) task-id granule-ur status status-message))
 
 (defn-timed get-incomplete-granule-task-ids
-  "Returns a list of granule bulk update task ids where the status is not COMPELTE."
+  "Returns the ids of IN_PROGRESS granule bulk update tasks younger than the cleanup age for
+  such tasks, so the status poll normally skips tasks cleanup is deleting."
   [context]
-  (let [db (context->db context)
-        vals (sql-utils/query
-              db
-              (sql-utils/build
-               (sql-utils/select
-                [:task-id]
-                (sql-utils/from "granule_bulk_update_tasks")
-                ;; purposely not using `not=` since sqlingvo doesn't understand it
-                (sql-utils/where `(not (= :status "COMPLETE"))))))]
-    ;; sql returns with underscores, not dash
-    (map :task_id vals)))
+  ;; The index holds SYS_EXTRACT_UTC(created_at); other age comparisons check each table row.
+  (map :task_id
+       (sql-utils/query (context->db context)
+                        [(str "SELECT /*+ INDEX(t gbut_status_created_i) */ task_id "
+                              "FROM granule_bulk_update_tasks t WHERE status = 'IN_PROGRESS' "
+                              "AND SYS_EXTRACT_UTC(created_at) >= "
+                              "SYS_EXTRACT_UTC(SYSTIMESTAMP) - NUMTODSINTERVAL(?, 'DAY')")
+                         (config/granule-bulk-cleanup-incomplete-minimum-age)])))
 
 (defn validate-task-exists
   "Validates the task exists in the database."

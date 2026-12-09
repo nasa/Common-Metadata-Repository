@@ -37,8 +37,7 @@
                                    :connection-manager (s/conn-mgr)
                                    :throw-exceptions (options :throw-exceptions)})
          status (:status response)]
-      ;; Make sure the status returned is success or 401
-     (is (some #{status} [200 201 204 401]))
+     (is (some #{status} (:statuses options [200 201 204 401])))
      (not= status 401))))
 
 (deftest ^:serial ingest-management-permission-test
@@ -128,9 +127,6 @@
               "cleanup-expired-collections"
               (url/cleanup-expired-collections-url) :post
 
-              "cleanup-granule-bulk-update-tasks"
-              (url/cleanup-granule-bulk-update-task-url) :post
-
               "access-control-reindex-acls"
               (url/access-control-reindex-acls-url) :post
 
@@ -139,6 +135,11 @@
 
               "disable-email-subscription-processing"
               (url/disable-email-subscription-processing) :post))
+
+      (testing "Admin permissions test for the granule bulk update task cleanup trigger"
+        ;; It returns 409 while an earlier trigger's run is pending, and 503 where jobs don't run.
+        (check-all-permissions (url/cleanup-granule-bulk-update-task-url) :post {} {}
+                               {:statuses [200 401 409 503]}))
 
       (testing "Admin permissions test with body"
         (check-all-permissions (url/email-subscription-processing)
