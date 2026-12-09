@@ -22,13 +22,13 @@
 
   (testing "Concept-id does not support case-insensitive searches"
     (is (= {:status 400
-            :errors ["#/condition/concept_id: expected type: String, found: JSONObject"
-                     "#/condition/concept_id: extraneous key [ignore_case] is not permitted"]}
+            :errors ["#/condition/concept_id: extraneous key [ignore_case] is not permitted"
+                     "#/condition/concept_id: expected type: String, found: JSONObject"]}
            (search/find-refs-with-json-query :granule {} {:concept_id {:value "G3-PROV1"
                                                                        :ignore_case true}})))
     (is (= {:status 400
-            :errors ["#/condition/concept_id: expected type: String, found: JSONObject"
-                     "#/condition/concept_id: extraneous key [ignore_case] is not permitted"]}
+            :errors ["#/condition/concept_id: extraneous key [ignore_case] is not permitted"
+                     "#/condition/concept_id: expected type: String, found: JSONObject"]}
            (search/find-refs-with-json-query :collection {} {:concept_id {:value "C3-PROV1"
                                                                           :ignore_case true}}))))
 
@@ -73,8 +73,8 @@
 
       "Only 3 out of 4 coordinates"
       {:bounding_box [-10, -10, 0]}
-      ["#/condition/bounding_box: expected minimum item count: 4, found: 3"
-       "#/condition/bounding_box: expected type: JSONObject, found: JSONArray"]
+      ["#/condition/bounding_box: expected type: JSONObject, found: JSONArray"
+       "#/condition/bounding_box: expected minimum item count: 4, found: 3"]
 
       "Not all numbers"
       {:bounding_box [-10, "foo" [14 7] 0]}
@@ -86,8 +86,8 @@
       {:bounding_box {:north 10
                       :south 0
                       :west -20}}
-      ["#/condition/bounding_box: expected type: JSONArray, found: JSONObject"
-       "#/condition/bounding_box: required key [east] not found"]
+      ["#/condition/bounding_box: required key [east] not found"
+       "#/condition/bounding_box: expected type: JSONArray, found: JSONObject"]
 
       "Extra invalid property"
       {:bounding_box {:north 10
@@ -95,8 +95,8 @@
                       :west -20
                       :east 20
                       :north-east 15}}
-      ["#/condition/bounding_box: expected type: JSONArray, found: JSONObject"
-       "#/condition/bounding_box: extraneous key [north-east] is not permitted"]))
+      ["#/condition/bounding_box: extraneous key [north-east] is not permitted"
+       "#/condition/bounding_box: expected type: JSONArray, found: JSONObject"]))
 
   (testing "Invalid science keyword parameters"
     (is (= {:status 400
