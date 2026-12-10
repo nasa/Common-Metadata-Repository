@@ -1,0 +1,29 @@
+Map d = params.doc;
+def cur = ctx._source['modified'];
+int order = cur == null ? -1 : cur.compareTo(d['modified']);
+if (order == 0) {
+  String curKey = ctx._source['fields'].toLowerCase() + '_' + ctx._source['type'];
+  order = (d['fields'].toLowerCase() + '_' + d['type']).compareTo(curKey);
+}
+if (order < 0) {
+  ctx._source.clear();
+  ctx._source.putAll(d);
+} else if (order > 0) {
+  ctx.op = 'noop';
+} else {
+  boolean wasPublic = ctx._source['contains-public-collections'] == true;
+  boolean isPublic = wasPublic || d['contains-public-collections'] == true;
+  List groups = new ArrayList(ctx._source['permitted-group-ids']);
+  int before = groups.size();
+  for (def g : d['permitted-group-ids']) {
+    if (!groups.contains(g)) {
+      groups.add(g);
+    }
+  }
+  if (isPublic == wasPublic && groups.size() == before) {
+    ctx.op = 'noop';
+  } else {
+    ctx._source['contains-public-collections'] = isPublic;
+    ctx._source['permitted-group-ids'] = groups;
+  }
+}

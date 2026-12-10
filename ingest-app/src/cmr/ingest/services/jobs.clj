@@ -1,6 +1,7 @@
 (ns cmr.ingest.services.jobs
   "This contains the scheduled jobs for the ingest application."
   (:require
+   [clj-time.core :as t]
    [clojure.spec.alpha :as s]
    [cmr.acl.acl-fetcher :as acl-fetcher]
    [cmr.common.config :as cfg :refer [defconfig]]
@@ -221,16 +222,17 @@
 (defn trigger-autocomplete-suggestions-reindex
   "Triggers an autocomplete reindex for all providers followed by a prune to remove stale suggestions."
   [context]
-  (let [providers (map :provider-id (mdb/get-providers context))]
+  (let [providers (map :provider-id (mdb/get-providers context))
+        run-time (str (t/now))]
     (info "Sending events to reindex autocomplete suggestions in providers:" (pr-str providers))
     (doseq [provider providers]
       (ingest-events/publish-provider-event
        context
-       (ingest-events/provider-autocomplete-suggestion-reindexing-event provider)))
+       (ingest-events/provider-autocomplete-suggestion-reindexing-event provider run-time)))
     (info "Sending event to prune autocomplete suggestions.")
     (ingest-events/publish-provider-event
      context
-     (ingest-events/autocomplete-suggestion-prune-event))))
+     (ingest-events/autocomplete-suggestion-prune-event run-time))))
 
 (def-stateful-job BulkUpdateStatusTableCleanup
   [_ system]

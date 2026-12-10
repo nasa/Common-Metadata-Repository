@@ -31,9 +31,11 @@
     (is (= 10000 (get-in sent [:http-options :socket-timeout]))))
   (is (= :unauthorized (first (get-token-user {:status 400 :body {:error "invalid_token"}}))))
   (is (= :unauthorized (first (get-token-user {:status 200 :body {:username "user1" :active false}}))))
+  (is (= :unauthorized (first (get-token-user {:status 200 :body {:active false}}))))
   (testing "EDL problems are dependency failures, not bad tokens"
     (is (= :dependency-failed (first (get-token-user {:status 503 :body ""}))))
     (is (= :dependency-failed (first (get-token-user {:status 200 :body {:username "user1"}}))))
+    (is (= :dependency-failed (first (get-token-user {:status 200 :body {:username "user1" :active "true"}}))))
     (is (= :dependency-failed (first (get-token-user (java.net.SocketTimeoutException. "Read timed out"))))))
   (is (= :internal-server-error (first (get-token-user {:status 401 :body "HTTP Basic: Access denied."})))))
 

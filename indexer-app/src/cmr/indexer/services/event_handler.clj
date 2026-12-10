@@ -35,12 +35,12 @@
     result))
 
 (defmethod handle-provider-event :provider-autocomplete-suggestion-reindexing
-  [context {:keys [provider-id]}]
-  (autocomplete/reindex-autocomplete-suggestions-for-provider context provider-id))
+  [context {:keys [provider-id run-time]}]
+  (autocomplete/reindex-autocomplete-suggestions-for-provider context provider-id run-time))
 
 (defmethod handle-provider-event :autocomplete-suggestion-prune
-  [context _]
-  (autocomplete/prune-stale-autocomplete-suggestions context))
+  [context {:keys [run-time]}]
+  (autocomplete/prune-stale-autocomplete-suggestions context run-time))
 
 (defmethod handle-provider-event :refresh-collection-granule-aggregation-cache
   [context {:keys [granules-updated-in-last-n]}]
