@@ -16,9 +16,10 @@
 (use-fixtures :each (ingest/reset-fixture {"provguid1" "PROV1"}))
 
 (deftest search-and-ingest-headers
-  (let [{ingest-headers :headers} (ingest/ingest-concept
+  (let [{ingest-headers :headers
+         ingest-status :status} (ingest/ingest-concept
                                     (dc/collection-concept {:short-name "Foo"})
-                                    {:raw? true})
+                                    {:raw? true :validate-keywords false})
         ingest-request-id (ingest-headers "cmr-request-id")
         ingest-x-request-id (ingest-headers "x-request-id")
         response-strict-transport-security-header-ingest (ingest-headers "Strict-Transport-Security")
@@ -39,6 +40,7 @@
         response-x-frame-options-header-search (search-headers "X-Frame-Options")
         response-x-xss-protection-header-search (search-headers "X-XSS-Protection")
         req-id-regex #"\w{8}-\w{4}-\w{4}-\w{4}-\w{12}"]
+    (is (= 201 ingest-status))
     (is (re-matches #"application\/echo10\+xml.*" content-type))
     (is (= aca-origin "*"))
     (is (= cmr-hits "1"))
