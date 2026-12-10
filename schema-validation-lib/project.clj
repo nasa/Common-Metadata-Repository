@@ -6,12 +6,11 @@
   :plugins [[lein-exec "0.3.7"]
             [lein-parent "0.3.9"]
             [lein-shell "0.5.0"]]
-  :dependencies [[cheshire
-                  :exclusions [com.fasterxml.jackson.core/jackson-core]]
+  :dependencies [[cheshire :exclusions [com.fasterxml.jackson.core/jackson-core]]
                  [com.fasterxml.jackson.core/jackson-core]
-                 [com.github.everit-org.json-schema/org.everit.json.schema "1.14.3"]
+                 [com.github.erosb/everit-json-schema "1.14.6" :exclusions [org.json/json]]
+                 [org.json/json "20260814"]
                  [org.clojure/clojure]]
-  :repositories [["jitpack.io" "https://jitpack.io"]]
   :global-vars {*warn-on-reflection* true}
   :jvm-opts ^:replace ["-server"
                        "-Dclojure.compiler.direct-linking=true"]
