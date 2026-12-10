@@ -18,14 +18,14 @@
   (testing "Invalid JSON condition names"
     (are [concept-type search-map error-message]
          (errors-match? 400 error-message (search/find-refs-with-json-query concept-type {} search-map))
-         :collection {:foo "bar"}
-         ["#/condition: extraneous key [foo] is not permitted"]
+      :collection {:foo "bar"}
+      ["#/condition: extraneous key [foo] is not permitted"]
 
-         :granule {:foo "bar"}
-         ["#/condition: extraneous key [foo] is not permitted"]
+      :granule {:foo "bar"}
+      ["#/condition: extraneous key [foo] is not permitted"]
 
-         :collection {:not {:or [{:provider "PROV1"} {:not-right {:another-bad-name "123"}}]}}
-         ["#/condition/not/or/1: extraneous key [not-right] is not permitted"]))
+      :collection {:not {:or [{:provider "PROV1"} {:not-right {:another-bad-name "123"}}]}}
+      ["#/condition/not/or/1: extraneous key [not-right] is not permitted"]))
 
   (testing "Concept-id does not support case-insensitive searches"
     (is (errors-match? 400
