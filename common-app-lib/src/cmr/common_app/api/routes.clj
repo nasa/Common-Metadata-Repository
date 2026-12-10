@@ -76,7 +76,9 @@
          (when (:took results) {TOOK_HEADER (str (:took results))})
          (if (:scroll-id results)
            {SCROLL_ID_HEADER (str (:scroll-id results))}
-           (when (:search-after results) {SEARCH_AFTER_HEADER (json/encode (:search-after results))}))))
+           (when (:search-after results)
+             {SEARCH_AFTER_HEADER (json/encode (:search-after results)
+                                               {:escape-non-ascii true})}))))
 
 (defn search-response
   "Generate the response map for finding concepts"
