@@ -137,70 +137,70 @@
     :type "instrument",
     :_index "1_autocomplete",
     :contains-public-collections true,
-    :permitted-group-ids "registered"}
+    :permitted-group-ids ["registered"]}
    {:_id -1158917897,
     :value "lVIs",
     :fields "lVIs",
     :type "instrument",
     :_index "1_autocomplete",
     :contains-public-collections true,
-    :permitted-group-ids "registered"}
+    :permitted-group-ids ["registered"]}
    {:_id -2001466745,
     :value "Detail1",
     :fields "Topic1:Term1:Level1-1:Level1-2:Level1-3:Detail1",
     :type "science_keywords",
     :_index "1_autocomplete",
     :contains-public-collections true,
-    :permitted-group-ids "registered"}
+    :permitted-group-ids ["registered"]}
    {:_id 736408225,
     :value "Universal",
     :fields "Popular:Extreme:Level2-1:Level2-2::Universal",
     :type "science_keywords",
     :_index "1_autocomplete",
     :contains-public-collections true,
-    :permitted-group-ids "registered"}
+    :permitted-group-ids ["registered"]}
    {:_id -1020268039,
     :value "DIADEM-1D",
     :fields "Space-based Platforms:Earth Observation Satellites:DIADEM:DIADEM-1D",
     :type "platforms",
     :_index "1_autocomplete",
     :contains-public-collections true,
-    :permitted-group-ids "registered"}
+    :permitted-group-ids ["registered"]}
    {:_id 525675246,
     :value "DMSP 5B/F3",
     :fields "Space-based Platforms:Earth Observation Satellites:Defense Meteorological Satellite Program(DMSP):DMSP 5B/F3",
     :type "platforms",
     :_index "1_autocomplete",
     :contains-public-collections true,
-    :permitted-group-ids "registered"}
+    :permitted-group-ids ["registered"]}
    {:_id 363618952,
     :value "Terra",
     :fields "Space-based Platforms:Earth Observation Satellites::Terra",
     :type "platforms",
     :_index "1_autocomplete",
     :contains-public-collections true,
-    :permitted-group-ids "registered"}
+    :permitted-group-ids ["registered"]}
    {:_id -1994632963,
     :value "PL1",
     :fields "PL1",
     :type "processing_level",
     :_index "1_autocomplete",
     :contains-public-collections true,
-    :permitted-group-ids "registered"}
+    :permitted-group-ids ["registered"]}
    {:_id 471728712,
     :value "proj1",
     :fields "proj1",
     :type "project",
     :_index "1_autocomplete",
     :contains-public-collections true,
-    :permitted-group-ids "registered"}
+    :permitted-group-ids ["registered"]}
    {:_id 57623960,
     :value "PROJ2",
     :fields "PROJ2",
     :type "project",
     :_index "1_autocomplete",
     :contains-public-collections true,
-    :permitted-group-ids "registered"}])
+    :permitted-group-ids ["registered"]}])
 
 (deftest get-suggestion-docs-test
   "Tests generating the suggestion or autocomplete documents from a list of humanized collections.
@@ -210,7 +210,18 @@
   (testing "Testing the autocomplete document creation."
      (is (= expected-suggestion-docs
             (->> humanized-fields
-                 (map #(#'autocomplete/get-suggestion-docs "1_autocomplete" % (atom #{})))
+                 (map #(#'autocomplete/get-suggestion-docs "1_autocomplete" %))
                  flatten
-                 (remove autocomplete/anti-value-suggestion?)
-                 (map #(dissoc % :modified)))))))
+                 (remove autocomplete/anti-value-suggestion?))))))
+
+(deftest merge-suggestions-test
+  (testing "copies of a suggestion are public if any is, permitted to every copy's groups"
+    (let [doc (fn [fields public? groups]
+                {:_id 1 :type "project" :value fields :fields fields
+                 :contains-public-collections public? :permitted-group-ids groups})]
+      (is (= [(doc "TEMPO" true ["AG1" "AG2" "registered"])]
+             (vals (#'autocomplete/merge-suggestions
+                    {}
+                    [(doc "TEMPO" false ["AG1"])
+                     (doc "tempo" true ["AG2"])
+                     (doc "TEMPO" false ["AG1" "registered"])])))))))

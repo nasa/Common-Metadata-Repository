@@ -13,13 +13,101 @@
 
 (defn extract-autocomplete-values
   [response]
+  (is (contains? response :feed) (pr-str response))
   (->> (get-in response [:feed :entry])
        (map :value)
        set))
 
 (use-fixtures :each (join-fixtures
-                     [(ingest/reset-fixture {"provguid1" "PROV1"}
+                     [(ingest/reset-fixture {"provguid1" "PROV1" "provguid2" "PROV2"}
                                             {:grant-all-search? false})]))
+
+(defn- reindex-permissions-and-suggestions
+  []
+  (index/wait-until-indexed)
+  (ingest/reindex-collection-permitted-groups transmit-config/mock-echo-system-token)
+  (index/wait-until-indexed)
+  (index/reindex-suggestions)
+  (index/wait-until-indexed)
+  (search/clear-caches))
+
+(defn- suggestions
+  [q token]
+  (extract-autocomplete-values
+   (search/get-autocomplete-json (str "q=" q) (when token {:headers {:authorization token}}))))
+
+(defn- ingest-project-collection
+  [provider title project]
+  (d/ingest-umm-spec-collection
+   provider
+   (data-umm-spec/collection
+    {:EntryTitle title
+     :ShortName title
+     :Projects [(data-umm-spec/project project "Project")]})
+   {:format :umm-json
+    :validate-keywords false}))
+
+(deftest suggestion-shared-across-providers-test
+  ;; Each value is public in only one provider, so a last-writer-wins index hides one of them.
+  (doseq [[provider public-project restricted-project] [["PROV1" "SHARED-A" "SHARED-B"]
+                                                        ["PROV2" "SHARED-B" "SHARED-A"]]]
+    (ingest-project-collection provider (str provider " public") public-project)
+    (ingest-project-collection provider (str provider " restricted") restricted-project)
+    (e/grant-guest (s/context)
+                   (e/coll-catalog-item-id provider (e/coll-id [(str provider " public")])))
+    (e/grant-registered-users (s/context)
+                              (e/coll-catalog-item-id provider (e/coll-id [(str provider " restricted")]))))
+  (reindex-permissions-and-suggestions)
+
+  (is (= #{"SHARED-A" "SHARED-B"} (suggestions "shared&type[]=project" nil))))
+
+(deftest group-restricted-suggestion-test
+  (let [group1 (e/get-or-create-group (s/context) "group1")
+        group2 (e/get-or-create-group (s/context) "group2")
+        group1-token (e/login (s/context) "member1" [group1])
+        group2-token (e/login (s/context) "member2" [group2])
+        registered-token (e/login (s/context) "registered-user")]
+    (doseq [[group title] [[group1 "Group1 Collection"] [group2 "Group2 Collection"]]]
+      (ingest-project-collection "PROV2" title "GROUPPROJ")
+      (e/grant-group (s/context) group (e/coll-catalog-item-id "PROV2" (e/coll-id [title]))))
+    (ingest-project-collection "PROV2" "Registered Collection" "REGPROJ")
+    (e/grant-registered-users (s/context)
+                              (e/coll-catalog-item-id "PROV2" (e/coll-id ["Registered Collection"])))
+    (reindex-permissions-and-suggestions)
+
+    (testing "members of either group see the group suggestion, with a type filter"
+      (doseq [token [group1-token group2-token]]
+        (is (= #{"GROUPPROJ"} (suggestions "GROUPPROJ&type[]=project" token)))))
+    (testing "a registered user in no group sees registered suggestions only"
+      (is (= #{"REGPROJ"} (suggestions "REGPROJ" registered-token)))
+      (is (empty? (suggestions "GROUPPROJ" registered-token))))
+    (testing "guests see neither"
+      (is (empty? (suggestions "REGPROJ" nil)))
+      (is (empty? (suggestions "GROUPPROJ" nil))))))
+
+(deftest access-value-restricted-suggestion-test
+  (let [group1 (e/get-or-create-group (s/context) "group1")
+        group1-token (e/login (s/context) "member1" [group1])]
+    (doseq [[provider project] [["PROV1" "AVGUEST"] ["PROV2" "AVGROUP"]]]
+      (d/ingest-umm-spec-collection
+       provider
+       (data-umm-spec/collection
+        {:EntryTitle (str provider " restricted")
+         :ShortName (str provider " restricted")
+         :Projects [(data-umm-spec/project project "Project")]
+         :AccessConstraints (data-umm-spec/access-constraints {:Value 5 :Description "Restricted"})})
+       {:format :umm-json
+        :validate-keywords false}))
+    (e/grant-guest (s/context)
+                   (e/coll-catalog-item-id "PROV1" (e/coll-id nil {:include_undefined_value true})))
+    (e/grant-group (s/context) group1
+                   (e/coll-catalog-item-id "PROV2" (e/coll-id nil {:min_value 1 :max_value 10})))
+    (reindex-permissions-and-suggestions)
+
+    (testing "a guest ACL for collections without an access value doesn't cover one with a value"
+      (is (empty? (suggestions "AVGUEST" nil))))
+    (testing "an access value range grants the group"
+      (is (= #{"AVGROUP"} (suggestions "AVGROUP" group1-token))))))
 
 (deftest reindex-preserves-public-project-suggestions-test
   (testing "Reindexing with public then private collections preserves public visibility"
@@ -36,12 +124,7 @@
           _ (e/grant-guest (s/context)
                           (e/coll-catalog-item-id "PROV1" (e/coll-id ["Public Collection"])))]
 
-      (index/wait-until-indexed)
-      (ingest/reindex-collection-permitted-groups transmit-config/mock-echo-system-token)
-      (index/wait-until-indexed)
-      (index/reindex-suggestions)
-      (index/wait-until-indexed)
-      (search/clear-caches)
+      (reindex-permissions-and-suggestions)
 
       (testing "TESTPROJ visible for logged-out users after initial indexing"
         (let [results (search/get-autocomplete-json "q=TESTPROJ&type[]=project")]
@@ -57,12 +140,7 @@
               {:format :umm-json
                :validate-keywords false})]
 
-        (index/wait-until-indexed)
-        (ingest/reindex-collection-permitted-groups transmit-config/mock-echo-system-token)
-        (index/wait-until-indexed)
-        (index/reindex-suggestions)
-        (index/wait-until-indexed)
-        (search/clear-caches)
+        (reindex-permissions-and-suggestions)
 
         (testing "TESTPROJ remains visible after reindexing with private collection"
           (let [results (search/get-autocomplete-json "q=TESTPROJ&type[]=project")]
@@ -86,12 +164,7 @@
           _ (e/grant-guest (s/context)
                            (e/coll-catalog-item-id "PROV1" (e/coll-id ["Public Science Collection"])))]
 
-      (index/wait-until-indexed)
-      (ingest/reindex-collection-permitted-groups transmit-config/mock-echo-system-token)
-      (index/wait-until-indexed)
-      (index/reindex-suggestions)
-      (index/wait-until-indexed)
-      (search/clear-caches)
+      (reindex-permissions-and-suggestions)
 
       (testing "Science keyword visible for logged-out users after initial indexing"
         (let [results (search/get-autocomplete-json "q=CLOUDS&type[]=science_keywords")]
@@ -107,12 +180,7 @@
                {:format :umm-json
                 :validate-keywords false})]
 
-        (index/wait-until-indexed)
-        (ingest/reindex-collection-permitted-groups transmit-config/mock-echo-system-token)
-        (index/wait-until-indexed)
-        (index/reindex-suggestions)
-        (index/wait-until-indexed)
-        (search/clear-caches)
+        (reindex-permissions-and-suggestions)
 
         (testing "Science keyword remains visible after reindexing with private collection"
           (let [results (search/get-autocomplete-json "q=CLOUDS&type[]=science_keywords")]
