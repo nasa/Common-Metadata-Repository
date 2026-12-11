@@ -231,29 +231,37 @@
                      (doc "TEMPO" false ["AG1" "registered"])])))))))
 
 (deftest collections->suggestion-docs-test
-  (testing "a collection whose permissions can't be determined doesn't stop the others"
-    (let [collection (fn [project date-time]
-                       {:concept-id (str project "-PROV1")
-                        :Projects [{:ShortName project}]
-                        :TemporalExtents [{:SingleDateTimes (when date-time [date-time])}]})
-          acl {:group-permissions [{:user-type :guest :permissions ["read"]}]
-               :catalog-item-identity
-               {:provider-id "PROV1"
-                :collection-applicable true
-                :collection-identifier {:temporal {:start-date "2000-01-01T00:00:00Z"
-                                                   :stop-date "2010-01-01T00:00:00Z"
-                                                   :mask "intersect"}}}}]
-      (with-redefs [idx-set/get-concept-type-index-names (constantly {})
-                    acl-fetcher/get-acls (constantly [acl])
-                    cp/parse-concept (fn [_ concept] concept)
-                    humanizer/collection-humanizers-elastic
-                    (fn [_ {:keys [Projects]}]
-                      {:project-sn-humanized (map (fn [p] {:value (:ShortName p)}) Projects)})]
-        (is (= [["GOOD1" true] ["GOOD2" true]]
-               (map (juxt :value :contains-public-collections)
-                    (doall (#'autocomplete/collections->suggestion-docs
-                            {}
-                            [(collection "GOOD1" "2005-01-01T00:00:00Z")
-                             (collection "NO-DATES" nil)
-                             (collection "GOOD2" "2005-01-01T00:00:00Z")]
-                            "PROV1")))))))))
+  (let [collection (fn [project date-time]
+                     {:concept-id (str project "-PROV1")
+                      :EntryTitle project
+                      :Projects [{:ShortName project}]
+                      :TemporalExtents [{:SingleDateTimes (when date-time [date-time])}]})
+        suggestions (fn [collection-identifier collections]
+                      (with-redefs [idx-set/get-concept-type-index-names (constantly {})
+                                    acl-fetcher/get-acls
+                                    (constantly
+                                     [{:group-permissions [{:user-type :guest :permissions ["read"]}]
+                                       :catalog-item-identity
+                                       {:provider-id "PROV1"
+                                        :collection-applicable true
+                                        :collection-identifier collection-identifier}}])
+                                    ;; Parsed UMM has no concept id.
+                                    cp/parse-concept (fn [_ concept] (dissoc concept :concept-id))
+                                    humanizer/collection-humanizers-elastic
+                                    (fn [_ {:keys [Projects]}]
+                                      {:project-sn-humanized (map (fn [p] {:value (:ShortName p)})
+                                                                  Projects)})]
+                        (mapv (juxt :value :contains-public-collections)
+                              (#'autocomplete/collections->suggestion-docs {} collections "PROV1"))))]
+    (testing "a collection whose permissions can't be determined doesn't stop the others"
+      (is (= [["GOOD1" true] ["GOOD2" true]]
+             (suggestions {:temporal {:start-date "2000-01-01T00:00:00Z"
+                                      :stop-date "2010-01-01T00:00:00Z"
+                                      :mask "intersect"}}
+                          [(collection "GOOD1" "2005-01-01T00:00:00Z")
+                           (collection "NO-DATES" nil)
+                           (collection "GOOD2" "2005-01-01T00:00:00Z")]))))
+    (testing "an acl that lists a collection's concept id applies whatever its entry title"
+      (is (= [["GOOD1" true] ["GOOD2" false]]
+             (suggestions {:entry-titles ["Old title"] :concept-ids ["GOOD1-PROV1"]}
+                          [(collection "GOOD1" nil) (collection "GOOD2" nil)]))))))
