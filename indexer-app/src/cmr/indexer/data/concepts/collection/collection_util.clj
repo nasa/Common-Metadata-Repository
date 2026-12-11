@@ -14,11 +14,11 @@
     (str (Integer/parseInt version-id))
     (catch Exception _ version-id)))
 
-(defn get-coll-permitted-group-ids
-  "Returns the groups ids (group guids, 'guest', 'registered') that have permission to read
-  this collection"
-  [context provider-id coll]
-  (->> (acl-fetcher/get-acls context [:catalog-item])
+(defn acls->coll-permitted-group-ids
+  "Returns the groups ids (group guids, 'guest', 'registered') that the catalog item acls permit
+  to read this collection"
+  [acls provider-id coll]
+  (->> acls
        ;; Find only acls that are applicable to this collection
        (filter (partial umm-matchers/coll-applicable-acl? provider-id coll))
        ;; Get the permissions they grant
@@ -28,3 +28,10 @@
        ;; Get the group guids or user type of those permissions
        (map #(or (:group-id %) (some-> % :user-type name)))
        distinct))
+
+(defn get-coll-permitted-group-ids
+  "Returns the groups ids (group guids, 'guest', 'registered') that have permission to read
+  this collection"
+  [context provider-id coll]
+  (acls->coll-permitted-group-ids
+   (acl-fetcher/get-acls context [:catalog-item]) provider-id coll))

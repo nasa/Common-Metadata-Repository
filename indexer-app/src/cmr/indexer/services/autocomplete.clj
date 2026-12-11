@@ -4,6 +4,7 @@
    [camel-snake-kebab.core :as camel-snake-kebab]
    [clj-time.core :refer [now with-time-at-start-of-day]]
    [clojure.string :as string]
+   [cmr.acl.acl-fetcher :as acl-fetcher]
    [cmr.common.config :refer [defconfig]]
    [cmr.common.log :as log :refer [info error]]
    [cmr.common.util :as util :refer [defn-timed]]
@@ -157,11 +158,17 @@
     (anti-value? value)))
 
 (defn- parse-collections
-  "Parses collections to UMM-C with their concept ids, skipping any that fail to parse."
-  [context collections]
+  "Parses collections to UMM-C with their concept ids and the groups permitted to read them,
+  skipping any that fail."
+  [context acls provider-id collections]
   (keep (fn [collection]
           (try
-            (assoc (cp/parse-concept context collection) :concept-id (:concept-id collection))
+            ;; ACLs match on parsed fields such as AccessConstraints and TemporalExtents.
+            (let [parsed (cp/parse-concept context collection)]
+              (assoc parsed
+                     :concept-id (:concept-id collection)
+                     :permissions (vec (collection-util/acls->coll-permitted-group-ids
+                                        acls provider-id parsed))))
             (catch Exception e
               (error (format
                       "An error occurred while parsing collection for autocomplete with concept-id [%s]: %s"
@@ -182,12 +189,12 @@
   (let [{:keys [index-names]} (idx-set/get-concept-type-index-names context)
         index (get-in index-names [:autocomplete :autocomplete])
         humanized-fields-fn (partial get-humanized-collections context)
-        parsed-collections (parse-collections context (remove :deleted collections))
-        ;; ACLs match on parsed fields such as AccessConstraints and TemporalExtents.
-        collection-permissions (map (fn [collection]
-                                      {:id (:concept-id collection)
-                                       :permissions (collection-util/get-coll-permitted-group-ids
-                                                     context provider-id collection)})
+        ;; Fetched once, outside the per collection error handling, so that a failure is retried.
+        acls (acl-fetcher/get-acls context [:catalog-item])
+        parsed-collections (parse-collections
+                            context acls provider-id (remove :deleted collections))
+        collection-permissions (map (fn [{:keys [concept-id permissions]}]
+                                      {:id concept-id :permissions permissions})
                                     parsed-collections)
         humanized-fields (map humanized-fields-fn parsed-collections)
         humanized-fields-with-permissions (map merge collection-permissions humanized-fields)]
