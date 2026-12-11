@@ -2,6 +2,8 @@
   "This contains functions for interacting with the metadata db API. It uses the newer transmit namespace
   style that concepts, and access control use"
   (:require
+   [cheshire.core :as json]
+   [cheshire.factory :as factory]
    [cmr.transmit.config :as config]
    [cmr.transmit.connection :as conn]
    [cmr.transmit.http-helper :as h]
@@ -48,6 +50,29 @@
   [concept]
   (when concept
     (update-in concept [:concept-type] keyword)))
+
+(def ^:private concept-json-factory
+  "Some collections have more metadata than the 20,000,000 characters cheshire allows in a string."
+  (factory/make-json-factory {:max-input-string-length Integer/MAX_VALUE}))
+
+(defn parse-concepts
+  "Parses the JSON list of concepts in a metadata db response body."
+  [body]
+  (binding [factory/*json-factory* concept-json-factory]
+    (map finish-parse-concept (json/decode body true))))
+
+(defn- request-concept
+  "Requests a single concept from metadata db and parses it."
+  [context url-fn {:keys [raw? http-options]}]
+  (binding [factory/*json-factory* concept-json-factory]
+    (-> context
+        (h/request :metadata-db
+                   {:url-fn url-fn
+                    :method :get
+                    :raw? raw?
+                    :use-system-token? true
+                    :http-options (h/include-request-id context (merge {:accept :json} http-options))})
+        finish-parse-concept)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Request functions
@@ -126,15 +151,8 @@
   * http-options - Other http-options to be sent to clj-http."
   ([context concept-id revision-id]
    (get-concept context concept-id revision-id nil))
-  ([context concept-id revision-id {:keys [raw? http-options]}]
-   (-> context
-       (h/request :metadata-db
-                  {:url-fn #(concept-revision-url % concept-id revision-id)
-                   :method :get
-                   :raw? raw?
-                   :use-system-token? true
-                   :http-options (h/include-request-id context (merge {:accept :json} http-options))})
-       finish-parse-concept)))
+  ([context concept-id revision-id options]
+   (request-concept context #(concept-revision-url % concept-id revision-id) options)))
 
 (defn get-latest-concept
   "Retrieve the latest verison of a concept. Valid options are
@@ -143,15 +161,8 @@
   * http-options - Other http-options to be sent to clj-http."
   ([context concept-id]
    (get-latest-concept context concept-id nil))
-  ([context concept-id {:keys [raw? http-options]}]
-   (-> context
-       (h/request :metadata-db
-                  {:url-fn #(latest-concept-url % concept-id)
-                   :method :get
-                   :raw? raw?
-                   :use-system-token? true
-                   :http-options (h/include-request-id context (merge {:accept :json} http-options))})
-       finish-parse-concept)))
+  ([context concept-id options]
+   (request-concept context #(latest-concept-url % concept-id) options)))
 
 ;; Defines health check function
 (declare get-metadata-db-health)
