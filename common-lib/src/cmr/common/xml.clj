@@ -113,10 +113,11 @@
   (first (strings-at-path xml-struct path)))
 
 (defn long-at-path
-  "Extracts a long number from the given path in the XML structure."
+  "Extracts a long number from the given path in the XML structure, ignoring
+  whitespace around it, as XML Schema numeric types do."
   [xml-struct path]
   (when-let [^String s (string-at-path xml-struct path)]
-    (Long. s)))
+    (Long. (string/trim s))))
 
 (defn double-at-path
   "Extracts a double number from the given path in the XML structure."
