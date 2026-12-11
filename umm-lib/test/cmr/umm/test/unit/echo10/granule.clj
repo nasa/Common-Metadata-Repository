@@ -408,6 +408,29 @@
   (testing "parse access value"
     (is (= 5.3 (g/parse-access-value all-fields-granule-xml)))))
 
+(deftest parse-size-in-bytes-above-integer-max-test
+  ;; ECHO10 types DataGranuleSizeInBytes as xs:unsignedLong, so a size can
+  ;; exceed 2147483647, the largest java.lang.Integer. 3865948846 is the size
+  ;; that G2765501688-ORNL_CLOUD gives.
+  (let [xml "<Granule>
+               <DataGranule>
+                 <DataGranuleSizeInBytes>3865948846</DataGranuleSizeInBytes>
+               </DataGranule>
+             </Granule>"]
+    (is (= 3865948846
+           (get-in (g/parse-granule xml) [:data-granule :size-in-bytes])))))
+
+(deftest parse-padded-size-in-bytes-test
+  ;; XML Schema numeric types ignore whitespace around the number, so ECHO10
+  ;; accepts a padded DataGranuleSizeInBytes.
+  (let [xml "<Granule>
+               <DataGranule>
+                 <DataGranuleSizeInBytes> 1024 </DataGranuleSizeInBytes>
+               </DataGranule>
+             </Granule>"]
+    (is (= 1024
+           (get-in (g/parse-granule xml) [:data-granule :size-in-bytes])))))
+
 (def valid-granule-xml-w-datasetid
   "<Granule>
     <GranuleUR>Q2011143115400.L1A_SCI</GranuleUR>
