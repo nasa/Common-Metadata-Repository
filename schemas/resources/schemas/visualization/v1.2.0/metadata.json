@@ -74,9 +74,7 @@
             "ColorMap": "colormap is embedded in the tif file",
             "Ongoing": true,
             "RetentionPeriod": -1,
-            "Daynight": [
-                "day"
-            ],
+            "Daynight": "Day",
             "OrbitTracks": [
                 "OrbitTracks_Landsat-8_Descending",
                 "OrbitTracks_Sentinel-2A_Descending",
@@ -128,7 +126,7 @@
             "OutputResolution": "31.25m",
             "OutputFormat": "PPNG"
         }
-    },  
+    },
     "MetadataSpecification": {
         "URL": "https://cdn.earthdata.nasa.gov/umm/visualization/v1.2.0",
         "Name": "Visualization",

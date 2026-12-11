@@ -16,6 +16,9 @@
    [clojurewerkz.quartzite.stateful :as qst]
    [clojurewerkz.quartzite.triggers :as qt])
   (:import
+   (java.time ZoneId)
+   (java.util TimeZone)
+   (org.quartz JobExecutionContext ObjectAlreadyExistsException Trigger Trigger$TriggerState)
    (org.quartz.impl StdScheduler)))
 
 (defn defjob*
@@ -41,12 +44,20 @@
                                     var-get)
                  ~system-sym (deref system-holder#)]
              ~@body)
+           (info ~(str
+                    job-name
+                    " complete in")
+                 (- (System/currentTimeMillis) start-time#) "ms")
            (catch Throwable e#
-             (error e# ~(str job-name " caught exception."))))
-         (info ~(str
-                  job-name
-                  " complete in")
-                (- (System/currentTimeMillis) start-time#) "ms")))))
+             (error e# ~(str job-name " caught exception.") "Failed after"
+                    (- (System/currentTimeMillis) start-time#) "ms")))))))
+
+(defn shutting-down?
+  "Returns true once the scheduler running the job has started shutting down. Shutdown waits for
+  running jobs, so a long job can check this to stop early."
+  [^JobExecutionContext job-context]
+  ;; Quartz shutdown enters standby first; isShutdown stays false until running jobs finish.
+  (.isInStandbyMode (.getScheduler job-context)))
 
 (defmacro defjob
   "Wrapper for quartzite defjob that adds a few extras. The code in defjob
@@ -153,11 +164,14 @@
       (qcal/schedule (qcal/with-interval-in-seconds interval)))))
 
 (defmethod create-trigger :daily-at-hour-and-minute
-  [job-key {[hour minute] :daily-at-hour-and-minute}]
-  (info (format "Scheduling job %s daily at %s:%s" job-key hour minute))
+  [job-key {[hour minute] :daily-at-hour-and-minute time-zone :time-zone}]
+  (info (format "Scheduling job %s daily at %s:%s%s" job-key hour minute
+                (if time-zone (str " " time-zone) "")))
   (qt/build
     (qt/with-identity (qt/key (str job-key ".trigger")))
-    (qt/with-schedule (qcron/daily-at-hour-and-minute hour minute))))
+    (qt/with-schedule (cond-> (qcron/daily-at-hour-and-minute hour minute)
+                        ;; ZoneId/of rejects an unknown id; TimeZone/getTimeZone would quietly use GMT.
+                        time-zone (qcron/in-time-zone (TimeZone/getTimeZone (ZoneId/of time-zone)))))))
 
 (defn- try-to-schedule-job
   "Attempts to schedule a job. Swallows the exception if there is an error.
@@ -213,7 +227,10 @@
     "Resumes running of all jobs.")
   (paused?
     [scheduler]
-    "Returns true if the jobs are paused and false otherwise."))
+    "Returns true if the jobs are paused and false otherwise.")
+  (trigger-job
+    [scheduler job-key]
+    "Fires the job with the given key once, now, on whichever node picks it up."))
 
 (defrecord JobScheduler
     [;; A var that will point to an atom to use to contain the system. Jobs need
@@ -289,7 +306,38 @@
 
   (paused?
     [_scheduler]
-    (some? (seq (.getPausedTriggerGroups qz-scheduler)))))
+    (some? (seq (.getPausedTriggerGroups qz-scheduler))))
+
+  (trigger-job
+    [this job-key]
+    (when-not qz-scheduler
+      (errors/internal-error! "Job scheduler is not running."))
+    ;; Quartz would hold a trigger on paused jobs and fire it whenever they are resumed.
+    (when (paused? this)
+      (errors/throw-service-error :conflict "Jobs are paused. Resume them before triggering one."))
+    (when-not (qs/get-job qz-scheduler job-key)
+      (errors/throw-service-error :not-found (format "Job %s is not scheduled." job-key)))
+    (let [triggers (qs/get-triggers-of-job qz-scheduler job-key)]
+      ;; A trigger queued behind a running stateful job is lost if a node restarts before it fires.
+      (when (some #(= Trigger$TriggerState/BLOCKED (.getTriggerState qz-scheduler (.getKey ^Trigger %)))
+                  triggers)
+        (errors/throw-service-error :conflict (format "Job %s is already running." job-key)))
+      ;; Another node may already hold the trigger (acquired 30 s ahead); a run fired here would
+      ;; unblock it, and the two runs would overlap.
+      (when (some #(when-let [^java.util.Date next-fire (.getNextFireTime ^Trigger %)]
+                     (< (- (.getTime next-fire) (System/currentTimeMillis)) 60000))
+                  triggers)
+        (errors/throw-service-error :conflict (format "Job %s starts within a minute." job-key))))
+    (try
+      (qs/add-trigger qz-scheduler (qt/build
+                                     (qt/with-identity (qt/key (str job-key ".manual")))
+                                     (qt/for-job (qj/key job-key))
+                                     (qt/start-now)))
+      ;; Quartz deletes the one-shot trigger when its run ends, so its fixed key rejects a second
+      ;; trigger until then.
+      (catch ObjectAlreadyExistsException _
+        (errors/throw-service-error :conflict (format "Job %s is already running." job-key))))
+    (info (format "Triggered job %s." job-key))))
 
 ;; A scheduler that does not track or run jobs
 (defrecord NonRunningJobScheduler
@@ -320,13 +368,20 @@
     [_scheduler]
     (info (str "Ignoring request to check if jobs are paused on non running "
                "scheduler."))
-    false))
+    false)
+
+  (trigger-job
+    [_scheduler job-key]
+    (errors/throw-service-error
+     :service-unavailable (format "Job %s cannot run: jobs do not run on this node." job-key))))
 
 (defn create-scheduler
   "Starts the quartz job processing. It will look for a sequence in :jobs in
-  the system containing a :job-type (a class), :interval keys and optionally
-  :start-delay and :job-key. The job-key can be set to override the default in
-  cases where you want multiple instances of a job to run with the same type."
+  the system containing a :job-type (a class), :interval or
+  :daily-at-hour-and-minute keys and optionally :start-delay, :time-zone (a
+  java.time ZoneId such as UTC, for :daily-at-hour-and-minute) and :job-key. The job-key can be
+  set to override the default in cases where you want multiple instances of a
+  job to run with the same type."
   [system-holder-var jobs]
   (map->JobScheduler
    {:system-holder-var system-holder-var

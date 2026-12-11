@@ -254,3 +254,15 @@
 
        "sets a collection concept id."
        (dissoc example-concept :concept-id)))))
+
+(deftest fetch-in-chunks-test
+  (let [fetch-in-chunks #'cs/fetch-in-chunks
+        running (atom 0)
+        peak (atom 0)
+        fetch (fn [chunk]
+                (swap! peak max (swap! running inc))
+                (Thread/sleep 20)
+                (swap! running dec)
+                chunk)]
+    (is (= (range 2000) (fetch-in-chunks fetch 200 2 (range 2000))))
+    (is (= 2 @peak) "Runs at most max-threads chunks at once")))

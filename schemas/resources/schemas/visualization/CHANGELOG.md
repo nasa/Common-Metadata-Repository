@@ -1,7 +1,15 @@
 # visualization schema change Log
 
+## [1.2.0 updated]
+- 2027-01-6
+- Under /Specification/ProductMetadata, Removed ParameterUnits from the required list.
+- Fixed typos and spaces.
+- Fixed DataDayBreak date pattern
+- Readded tiles/definitions.json
+
+
 ## [1.2.0]
-- 2026-03-26
+- 2026-11-25
 
 ----
 Using version
