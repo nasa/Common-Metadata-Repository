@@ -6,9 +6,11 @@
    [cmr.common-app.api.routes :as routes]))
 
 (deftest search-after-header-is-ascii-and-round-trips-test
-  ;; A search-after value with a non-ASCII character gets an HTTP 500 response
-  ;; when a client sends it back, so the header must contain only ASCII and
-  ;; still decode to the same sort values.
+  ;; In the header, a Latin-1 character reaches the client as a raw byte, and
+  ;; sending the value back gets an HTTP 500 response. A character beyond
+  ;; Latin-1 reaches the client as a space, and sending the value back returns
+  ;; the last result again. So the header must contain only ASCII and still
+  ;; decode to the same sort values.
   (doseq [[description search-after]
           [["a title with a Latin-1 character"
             ["biogas aus hofdünger in der schweiz" 0.0 0.0
