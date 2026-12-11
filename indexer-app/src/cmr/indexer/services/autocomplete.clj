@@ -163,12 +163,11 @@
   [context acls provider-id collections]
   (keep (fn [collection]
           (try
-            ;; ACLs match on parsed fields such as AccessConstraints and TemporalExtents.
-            (let [parsed (cp/parse-concept context collection)]
-              (assoc parsed
-                     :concept-id (:concept-id collection)
-                     :permissions (vec (collection-util/acls->coll-permitted-group-ids
-                                        acls provider-id parsed))))
+            ;; ACLs match on the concept id and on parsed fields such as AccessConstraints.
+            (let [parsed (assoc (cp/parse-concept context collection)
+                                :concept-id (:concept-id collection))]
+              (assoc parsed :permissions (vec (collection-util/acls->coll-permitted-group-ids
+                                               acls provider-id parsed))))
             (catch Exception e
               (error (format
                       "An error occurred while parsing collection for autocomplete with concept-id [%s]: %s"
