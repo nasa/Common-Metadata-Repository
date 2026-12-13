@@ -8,11 +8,18 @@
    [cmr.common.date-time-parser :as p])
   #_{:clj-kondo/ignore [:unused-import]}
   (:import
+   clojure.lang.PersistentList
    java.io.StringReader
    java.io.StringWriter
+   java.util.ArrayDeque
+   java.util.ArrayList
+   java.util.function.Supplier
    javax.xml.parsers.DocumentBuilderFactory
    javax.xml.parsers.SAXParser
    javax.xml.parsers.SAXParserFactory
+   javax.xml.stream.XMLInputFactory
+   javax.xml.stream.XMLStreamConstants
+   javax.xml.stream.XMLStreamReader
    javax.xml.transform.sax.SAXSource
    javax.xml.transform.stream.StreamSource
    javax.xml.validation.Schema
@@ -264,11 +271,82 @@
                      data))
         (string/replace #"\s+xmlns:" "\n    xmlns:"))))
 
-(defn parse-str 
-  "This function calls clojure.data.xml/parse-str with options to not parse included DTD in XML records.
-  This protects the CMR from XML External Entity (XXE) injection attacks."
-  [xml-str]
-  (xml/parse-str xml-str
-                 :supporting-external-entities false
-                 :support-dtd false
-                 :coalescing true))
+;; Creating a factory searches the classpath for an implementation, which is expensive to do for every
+;; document. Factories are not guaranteed to be thread safe, so each thread keeps its own.
+(def ^:private ^ThreadLocal xml-input-factory
+  "The calling thread's XMLInputFactory. DTDs and external entities are disabled to protect the CMR
+  from XML External Entity (XXE) injection attacks."
+  (ThreadLocal/withInitial
+   (reify Supplier
+     (get [_]
+       (doto (XMLInputFactory/newInstance)
+         (.setProperty XMLInputFactory/IS_SUPPORTING_EXTERNAL_ENTITIES false)
+         (.setProperty XMLInputFactory/SUPPORT_DTD false)
+         (.setProperty XMLInputFactory/IS_COALESCING true))))))
+
+(defn- read-attributes
+  "Returns a map of the attributes on the element the reader is positioned at."
+  [^XMLStreamReader reader]
+  (let [attribute-count (.getAttributeCount reader)]
+    (loop [i 0
+           attrs {}]
+      (if (< i attribute-count)
+        (let [prefix (.getAttributePrefix reader i)]
+          (recur (inc i)
+                 (assoc attrs
+                        (keyword (when-not (string/blank? prefix) prefix)
+                                 (.getAttributeLocalName reader i))
+                        (.getAttributeValue reader i))))
+        attrs))))
+
+(defn- read-root-element
+  "Reads the whole document and returns its root as a clojure.data.xml Element. Open elements are
+  kept on an explicit stack so that deeply nested documents can not overflow the call stack."
+  [^XMLStreamReader reader]
+  ;; Each entry in open-elements is the [tag attrs children] of an element that has not been closed.
+  (let [open-elements (ArrayDeque.)
+        add-child (fn [child]
+                    (let [[_ _ ^ArrayList children] (.peek open-elements)]
+                      (.add children child)))]
+    (loop [root nil]
+      (let [event (.next reader)]
+        (cond
+          (= XMLStreamConstants/START_ELEMENT event)
+          (do
+            (.push open-elements
+                   [(keyword (.getLocalName reader)) (read-attributes reader) (ArrayList.)])
+            (recur root))
+
+          (= XMLStreamConstants/END_ELEMENT event)
+          (let [[tag attrs ^ArrayList children] (.pop open-elements)
+                element (xml/->Element tag attrs (PersistentList/create children))]
+            (if (.isEmpty open-elements)
+              (recur element)
+              (do
+                (add-child element)
+                (recur root))))
+
+          (= XMLStreamConstants/CHARACTERS event)
+          (do
+            (when-not (.isWhiteSpace reader)
+              (add-child (.getText reader)))
+            (recur root))
+
+          (= XMLStreamConstants/END_DOCUMENT event)
+          root
+
+          ;; Ignore comments, processing instructions, etc.
+          :else
+          (recur root))))))
+
+(defn parse-str
+  "Parses an XML string into the same tree of elements as clojure.data.xml/parse-str, without parsing
+  DTDs included in XML records. The tree is fully built before this returns, so malformed XML always
+  throws here."
+  [^String xml-str]
+  (let [^XMLInputFactory factory (.get xml-input-factory)
+        reader (.createXMLStreamReader factory (StringReader. xml-str))]
+    (try
+      (read-root-element reader)
+      (finally
+        (.close reader)))))
