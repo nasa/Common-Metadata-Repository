@@ -2,9 +2,11 @@
   "Handles the ATOM results format and related functions"
   (:require
    [cheshire.core :as json]
+   [cheshire.factory :as json-factory]
    [clj-time.core :as time]
    [clojure.data.xml :as xml]
    [clojure.edn :as edn]
+   [clojure.string :as string]
    [clojure.walk :as walk]
    [cmr.common-app.services.search :as qs]
    [cmr.common.services.search.results-model :as r]
@@ -21,7 +23,9 @@
    [cmr.search.services.query-execution.tags-results-feature :as trf]
    [cmr.search.services.url-helper :as url]
    [cmr.spatial.serialize :as srl]
-   [cmr.umm-spec.util :as spec-util]))
+   [cmr.umm-spec.util :as spec-util])
+  (:import
+   (com.fasterxml.jackson.core JsonFactory JsonParser JsonToken)))
 
 (def metadata-format->atom-original-format
   "Defines the concept metadata format to atom original-format mapping"
@@ -263,9 +267,6 @@
           ords-info :ords-info
           ords :ords
           access-value :access-value} :_source} elastic-result
-        atom-links (map (fn [link-str]
-                          (update-in (json/decode link-str true) [:size] #(when % (str %))))
-                        atom-links)
         orbit (when ascending-crossing
                 {:ascending-crossing (util/double->string ascending-crossing)
                  :start-lat (util/double->string start-lat)
@@ -373,26 +374,87 @@
     attribs
     (assoc attribs field value)))
 
-(defn atom-link->attribute-map
-  "Convert an atom link to an XML element"
-  [atom-link]
-  (let [{:keys [href link-type title mime-type size inherited]} atom-link
-        attribs (-> {}
-                    (add-attribs :inherited inherited)
-                    (add-attribs :length size)
-                    (add-attribs :rel (link-type->link-type-uri (keyword link-type)))
-                    (add-attribs :type mime-type)
-                    (add-attribs :title title)
-                    (add-attribs :hreflang "en-US")
-                    (add-attribs :href href))]
-    attribs))
+(defn- link-attribute-map
+  "Returns the attributes of an atom link element"
+  [href link-type title mime-type size inherited]
+  (-> {}
+      (add-attribs :inherited inherited)
+      (add-attribs :length size)
+      (add-attribs :rel (link-type->link-type-uri (keyword link-type)))
+      (add-attribs :type mime-type)
+      (add-attribs :title title)
+      (add-attribs :hreflang "en-US")
+      (add-attribs :href href)))
 
-(defn- atom-link->xml-element
-  "Convert an atom link to an XML element"
+(defn atom-link->attribute-map
+  "Convert an atom link to the attributes of an atom link element"
   [atom-link]
-  (xml/element :link (atom-link->attribute-map atom-link)
-             (when (:inherited atom-link)
+  (let [{:keys [href link-type title mime-type size inherited]} atom-link]
+    (link-attribute-map href link-type title mime-type size inherited)))
+
+(defn- link-attributes->xml-element
+  "Convert the attributes of an atom link to an XML element"
+  [attributes]
+  (xml/element :link attributes
+             (when (:inherited attributes)
                (xml/element :echo:inherited))))
+
+(defn- read-link-value
+  "Returns the value the parser is positioned at as a string, or nil if it is null."
+  [^JsonParser parser]
+  (let [token (.currentToken parser)]
+    (cond
+      (= JsonToken/VALUE_STRING token) (.getText parser)
+      (.isNumeric token) (str (.getNumberValue parser)))))
+
+(defn- read-link
+  "Reads the rest of the link the parser is positioned at the start of. Returns the result of calling
+  f with result and the fields of the link."
+  [f result ^JsonParser parser]
+  (loop [href nil
+         link-type nil
+         title nil
+         mime-type nil
+         size nil]
+    (if (= JsonToken/FIELD_NAME (.nextToken parser))
+      (let [field (.getCurrentName parser)
+            _ (.nextToken parser)
+            value (read-link-value parser)]
+        (case field
+          "href" (recur value link-type title mime-type size)
+          "link-type" (recur href value title mime-type size)
+          "title" (recur href link-type value mime-type size)
+          "mime-type" (recur href link-type title value size)
+          "size" (recur href link-type title mime-type value)
+          (do
+            (.skipChildren parser)
+            (recur href link-type title mime-type size))))
+      (f result href link-type title mime-type size))))
+
+(defn reduce-granule-links
+  "Reduces over the JSON encoded atom links of a granule using a single parser. Calls f with the
+  accumulated result and the href, link-type, title, mime-type and size of each link."
+  [f init granule-links]
+  (if (seq granule-links)
+    ;; The parser reads consecutive JSON values, so the links can be read as one document.
+    (with-open [parser (.createParser ^JsonFactory json-factory/json-factory
+                                      ^String (string/join granule-links))]
+      (loop [result init]
+        (if (.nextToken parser)
+          (recur (read-link f result parser))
+          result)))
+    init))
+
+(defn- granule-links->xml-elements
+  "Convert the JSON encoded atom links of a granule to XML elements"
+  [granule-links]
+  (reduce-granule-links
+   (fn [elements href link-type title mime-type size]
+     (conj elements
+           (link-attributes->xml-element
+            (link-attribute-map href link-type title mime-type size nil))))
+   []
+   granule-links))
 
 (defn- organization->xml-element
   "Convert an organization to an XML element"
@@ -493,7 +555,7 @@
                (when processing-level-id (xml/element :echo:processingLevelId {} processing-level-id))
                (when start-date (xml/element :time:start {} (str start-date)))
                (when end-date (xml/element :time:end {} (str end-date)))
-               (map atom-link->xml-element atom-links)
+               (map (comp link-attributes->xml-element atom-link->attribute-map) atom-links)
                (when coordinate-system (xml/element :echo:coordinateSystem {} coordinate-system))
                (when orbit-parameters (orbit-parameters->xml-element orbit-parameters))
                (map atom-spatial/shape->xml-element shapes)
@@ -520,7 +582,7 @@
   (let [{:keys [id score title updated dataset-id producer-gran-id size original-format
                 data-center start-date end-date atom-links online-access-flag browse-flag
                 collection-concept-id day-night cloud-cover coordinate-system shapes
-                orbit orbit-calculated-spatial-domains]} reference]
+                orbit orbit-calculated-spatial-domains inherited-links]} reference]
     (xml/element :entry {}
                (xml/element :id {} id)
                (xml/element :title {:type "text"} title)
@@ -533,7 +595,8 @@
                (xml/element :echo:dataCenter {} data-center)
                (when start-date (xml/element :time:start {} (str start-date)))
                (when end-date (xml/element :time:end {} (str end-date)))
-               (map atom-link->xml-element atom-links)
+               (granule-links->xml-elements atom-links)
+               (map link-attributes->xml-element inherited-links)
                (when orbit (orbit->xml-element orbit))
                (map ocsd->xml-element orbit-calculated-spatial-domains)
                (when coordinate-system (xml/element :echo:coordinateSystem {} coordinate-system))
@@ -543,33 +606,32 @@
                (when day-night (xml/element :echo:dayNightFlag {} day-night))
                (when cloud-cover (xml/element :echo:cloudCover {} cloud-cover)))))
 
-(defn- append-links
-  "Append collection links to the given reference and returns the reference"
-  [collection-links-map reference]
-  (let [{:keys [collection-concept-id atom-links]} reference
-        atom-links (->> (get collection-links-map collection-concept-id)
-                        ;; only non-browse links are inherited from the collection
-                        (filter #(not= "browse" (:link-type %)))
-                        ;; remove duplicate links from the collection links if it already exists in the granule
-                        (remove (set atom-links))
-                        ;; set the inherited flag for collection links
-                        (map #(assoc % :inherited true))
-                        (concat atom-links))]
-    (assoc reference :atom-links atom-links)))
+(defn- collection-links->inherited-links
+  "Returns the attributes of the links that granules inherit from a collection with the given links"
+  [collection-links]
+  (into []
+        (comp
+         ;; only non-browse links are inherited from the collection
+         (remove #(= "browse" (:link-type %)))
+         (map #(atom-link->attribute-map (assoc % :inherited true))))
+        collection-links))
 
-(defn append-collection-links
-  "Returns the references after appending collection non-downloadable links into the atom-links"
+(defn add-inherited-links
+  "Returns the granule references with the attributes of the links inherited from their collections in
+  :inherited-links"
   [context refs]
   (let [collection-concept-ids (distinct (map :collection-concept-id refs))
-        collection-links-map (atom-links/find-collection-atom-links context collection-concept-ids)]
-    (map (partial append-links collection-links-map) refs)))
+        inherited-links-map (util/map-values
+                             collection-links->inherited-links
+                             (atom-links/find-collection-atom-links context collection-concept-ids))]
+    (map #(assoc % :inherited-links (get inherited-links-map (:collection-concept-id %))) refs)))
 
 (defn- search-results->response
   [context query results]
   (let [{:keys [hits took items facets]} results
         {:keys [concept-type result-format]} query
         items (if (= :granule concept-type)
-                (append-collection-links context items)
+                (add-inherited-links context items)
                 items)
         ;; add relence url to header attributes if our entries have scores
         header-attributes ATOM_HEADER_ATTRIBUTES
