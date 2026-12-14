@@ -24,6 +24,16 @@
   {:type Long
    :default 24})
 
+(defn- suggestion-key
+  "Identifies a suggestion; its _id is a hash of this."
+  [{:keys [fields type]}]
+  (str (string/lower-case fields) "_" type))
+
+(defn- with-suggestion-id
+  "Adds the _id to a suggestion doc."
+  [doc]
+  (assoc doc :_id (hash (suggestion-key doc))))
+
 (defn- keywords->elastic-docs
   "Convert hierarchical keywords to colon-separated elastic docs for indexing.
   The keywords may not be hierarchical all the way to the end - some can be skipped to the last
@@ -35,17 +45,14 @@
                          (map #(get keywords %))
                          (util/remove-nil-tail))
           keyword-string (string/join ":" k-strings)
-          keyword-value (last k-strings)
-          id (-> (string/lower-case keyword-string)
-                 (str "_" type)
-                 hash)]
-        {:_id id
-         :type type
-         :value keyword-value
-         :fields keyword-string
-         :_index index
-         :contains-public-collections public-collection?
-         :permitted-group-ids permitted-group-ids})))
+          keyword-value (last k-strings)]
+      (with-suggestion-id
+       {:type type
+        :value keyword-value
+        :fields keyword-string
+        :_index index
+        :contains-public-collections public-collection?
+        :permitted-group-ids permitted-group-ids}))))
 
 (defn- science-keywords->elastic-docs
   "Convert hierarchical science-keywords to colon-separated elastic docs for indexing.
@@ -109,17 +116,14 @@
              (let [v (val value)
                    type (-> key-name
                             camel-snake-kebab/->snake_case_keyword
-                            (string/replace #"_humanized|:" ""))
-                   id (-> (string/lower-case v)
-                          (str "_" type)
-                          hash)]
-              {:type type
-               :_id id
-               :value v
-               :fields v
-               :_index index
-               :contains-public-collections public-collection?
-               :permitted-group-ids permitted-group-ids}))
+                            (string/replace #"_humanized|:" ""))]
+               (with-suggestion-id
+                {:type type
+                 :value v
+                 :fields v
+                 :_index index
+                 :contains-public-collections public-collection?
+                 :permitted-group-ids permitted-group-ids})))
            values))))
 
 (defn- get-suggestion-docs
@@ -187,25 +191,16 @@
   [context collections provider-id]
   (let [{:keys [index-names]} (idx-set/get-concept-type-index-names context)
         index (get-in index-names [:autocomplete :autocomplete])
-        humanized-fields-fn (partial get-humanized-collections context)
         ;; Fetched once, outside the per collection error handling, so that a failure is retried.
-        acls (acl-fetcher/get-acls context [:catalog-item])
-        parsed-collections (parse-collections
-                            context acls provider-id (remove :deleted collections))
-        collection-permissions (map (fn [{:keys [concept-id permissions]}]
-                                      {:id concept-id :permissions permissions})
-                                    parsed-collections)
-        humanized-fields (map humanized-fields-fn parsed-collections)
-        humanized-fields-with-permissions (map merge collection-permissions humanized-fields)]
-    (->> humanized-fields-with-permissions
+        acls (acl-fetcher/get-acls context [:catalog-item])]
+    (->> (parse-collections context acls provider-id (remove :deleted collections))
+         (map (fn [{:keys [concept-id permissions] :as collection}]
+                (assoc (get-humanized-collections context collection)
+                       :id concept-id
+                       :permissions permissions)))
          (map #(get-suggestion-docs index %))
          flatten
          (remove anti-value-suggestion?))))
-
-(defn- suggestion-key
-  "Identifies a suggestion; its _id is a hash of this."
-  [{:keys [fields type]}]
-  (str (string/lower-case fields) "_" type))
 
 (defn- merge-suggestion
   "Merges two copies of the same suggestion."
