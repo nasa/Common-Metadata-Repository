@@ -25,6 +25,7 @@
 (defn- reindex-permissions-and-suggestions
   []
   (index/wait-until-indexed)
+  ;; Its collection reindex events make the indexer reload the ACLs the suggestion reindex reads.
   (ingest/reindex-collection-permitted-groups transmit-config/mock-echo-system-token)
   (index/wait-until-indexed)
   (index/reindex-suggestions)
@@ -67,6 +68,7 @@
         group1-token (e/login (s/context) "member1" [group1])
         group2-token (e/login (s/context) "member2" [group2])
         registered-token (e/login (s/context) "registered-user")]
+    ;; Both collections carry GROUPPROJ, so its one suggestion lists both groups.
     (doseq [[group title] [[group1 "Group1 Collection"] [group2 "Group2 Collection"]]]
       (ingest-project-collection "PROV2" title "GROUPPROJ")
       (e/grant-group (s/context) group (e/coll-catalog-item-id "PROV2" (e/coll-id [title]))))
@@ -88,6 +90,7 @@
 (deftest access-value-restricted-suggestion-test
   (let [group1 (e/get-or-create-group (s/context) "group1")
         group1-token (e/login (s/context) "member1" [group1])]
+    ;; ACLs that filter on access value need the parsed collection, not just its entry title.
     (doseq [[provider project] [["PROV1" "AVGUEST"] ["PROV2" "AVGROUP"]]]
       (d/ingest-umm-spec-collection
        provider
