@@ -15,7 +15,7 @@
     (catch Exception _ version-id)))
 
 (defn acls->coll-permitted-group-ids
-  "Returns the groups ids (group guids, 'guest', 'registered') that the catalog item acls permit
+  "Returns the group ids (group guids, 'guest', 'registered') that the catalog item acls permit
   to read this collection"
   [acls provider-id coll]
   (->> acls
@@ -30,7 +30,7 @@
        distinct))
 
 (defn get-coll-permitted-group-ids
-  "Returns the groups ids (group guids, 'guest', 'registered') that have permission to read
+  "Returns the group ids (group guids, 'guest', 'registered') that have permission to read
   this collection"
   [context provider-id coll]
   (acls->coll-permitted-group-ids

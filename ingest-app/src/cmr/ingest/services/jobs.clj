@@ -284,8 +284,7 @@
     :daily-at-hour-and-minute [12 20]}
 
    {:job-type ReindexAutocompleteSuggestions
-    ;; Run everyday at 11:50 am, ahead of the reindex all collections job. They share a queue, and
-    ;; suggestions queued behind that job stay partly updated for hours.
+    ;; Everyday at 11:50 am so it's before the reindex all collections job, which shares its queue
     :daily-at-hour-and-minute [11 50]}
 
    {:job-type BulkGranUpdateTaskCleanup

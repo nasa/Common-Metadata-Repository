@@ -191,7 +191,7 @@
   [context collections provider-id]
   (let [{:keys [index-names]} (idx-set/get-concept-type-index-names context)
         index (get-in index-names [:autocomplete :autocomplete])
-        ;; Fetched once, outside the per collection error handling, so that a failure is retried.
+        ;; Fetched once, outside the per-collection error handling, so that a failure is retried.
         acls (acl-fetcher/get-acls context [:catalog-item])]
     (->> (parse-collections context acls provider-id (remove :deleted collections))
          (map (fn [{:keys [concept-id permissions] :as collection}]
@@ -222,7 +222,7 @@
   1000)
 
 (defn- run-time-or-today
-  "The run-time, or the start of today for messages queued without one, so they share one run a day."
+  "The run-time, or the start of today for messages queued without one, so they share a daily run."
   [run-time]
   (or run-time (str (with-time-at-start-of-day (now)))))
 
@@ -266,8 +266,8 @@
         index (get-in index-names [:autocomplete :autocomplete])
         concept-mapping-types (idx-set/get-concept-mapping-types context)
         mapping-type (concept-mapping-types :collection)
-        ;; Rounding to the day keeps suggestions stamped with the start-of-day fallback past the
-        ;; next run's prune.
+        ;; Rounding down to the day stops the next run's prune from deleting suggestions
+        ;; stamped with the start-of-day fallback.
         document-age (format "%s||-%dh/d"
                              (run-time-or-today run-time)
                              (autocomplete-suggestion-age-limit))]
