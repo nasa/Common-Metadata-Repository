@@ -599,6 +599,8 @@
             (empty? failed) nil
 
             (< attempt 3) (do
+                            (warn (format "Retrying %d autocomplete suggestions after attempt %d: %s"
+                                          (count failed) attempt (pr-str (second (first failed)))))
                             (Thread/sleep (* 1000 attempt))
                             (recur (mapcat first failed) (inc attempt)))
 
