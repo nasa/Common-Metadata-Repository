@@ -6,8 +6,10 @@
    [cmr.common.util :refer [are3]]
    [cmr.indexer.data.concept-parser :as cp]
    [cmr.indexer.data.concepts.collection.humanizer :as humanizer]
+   [cmr.indexer.data.elasticsearch :as es]
    [cmr.indexer.data.index-set :as idx-set]
-   [cmr.indexer.services.autocomplete :as autocomplete]))
+   [cmr.indexer.services.autocomplete :as autocomplete]
+   [cmr.transmit.metadata-db :as meta-db]))
 
 (deftest anti-value-test
   "Tests the anti-value-suggestion function. When certain values exist in the values field in the
@@ -265,3 +267,33 @@
       (is (= [["GOOD1" true] ["GOOD2" false]]
              (suggestions {:entry-titles ["Old title"] :concept-ids ["GOOD1-PROV1"]}
                           [(collection "GOOD1" nil) (collection "GOOD2" nil)]))))))
+
+(deftest reindex-autocomplete-suggestions-for-provider-test
+  (let [doc (fn [value] {:type "project" :value value :fields value})
+        reindex (fn [failing-value]
+                  (let [saved (atom [])]
+                    (with-redefs [autocomplete/max-pending-suggestions 1
+                                  autocomplete/collections->suggestion-docs (fn [_ batch _] batch)
+                                  meta-db/find-in-batches (constantly [[(doc "A") (doc "B")]
+                                                                        [(doc "C") (doc "D")]
+                                                                        [(doc "E")]])
+                                  es/bulk-merge-autocomplete-suggestions
+                                  (fn [_ docs]
+                                    (swap! saved into (map :value docs))
+                                    (count (filter #(= failing-value (:value %)) docs)))]
+                      [(try
+                         (autocomplete/reindex-autocomplete-suggestions-for-provider
+                          {} "PROV1" "run")
+                         (catch Exception e (.getMessage e)))
+                       (sort @saved)])))]
+    (are3 [failing-value result]
+      (is (= [result ["A" "B" "C" "D" "E"]] (reindex failing-value)))
+
+      "returns the number of collections when every suggestion is saved"
+      nil 5
+
+      "a failure in an early save throws after the rest of the provider is saved"
+      "A" "Failed to merge 1 autocomplete suggestions for provider [PROV1]"
+
+      "a failure in the last save throws"
+      "E" "Failed to merge 1 autocomplete suggestions for provider [PROV1]")))

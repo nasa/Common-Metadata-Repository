@@ -59,3 +59,16 @@
     (testing "an older run is ignored"
       (is (= {:value "TEMPO" :contains-public-collections false :permitted-group-ids ["AG4"]}
              (merge-suggestion! run1 "TEMPO" true ["AG5"]))))))
+
+(deftest merge-autocomplete-suggestions-failure-test
+  (let [conn (get-in @context [:system :elastic :conn])
+        doc (fn [id]
+              {:_index index :_id id :type "project" :value "MODIS" :fields "MODIS"
+               :contains-public-collections true :permitted-group-ids []
+               :modified "2026-12-10T13:20:00.000Z"})]
+    (with-redefs [es-data/max-bulk-operations-per-request (constantly 1)]
+      (testing "a suggestion elastic rejects is counted and doesn't stop the next batch"
+        (is (= 1 (es-data/bulk-merge-autocomplete-suggestions
+                  @context [(assoc (doc 2) :unmapped-field "x") (doc 3)])))
+        (esi/refresh conn index)
+        (is (= "MODIS" (get-in (es-helper/doc-get conn index nil "3") [:_source :value])))))))

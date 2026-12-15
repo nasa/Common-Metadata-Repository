@@ -582,34 +582,44 @@
               (map vector pairs items))
       (map vector pairs (repeat response)))))
 
+(defn- merge-suggestion-batch
+  "Merges a batch of suggestion documents, retrying failures. Returns the number of suggestions that
+  still failed. Throws when the last attempt fails as a whole request."
+  [conn docs]
+  (loop [operations (suggestion-merge-operations docs)
+         attempt 1]
+    (let [response (try
+                     (es-helper/bulk conn operations)
+                     (catch Exception e
+                       {:error (str e)}))
+          failed (failed-bulk-operations operations response)
+          first-failure (pr-str (second (first failed)))]
+      (cond
+        (empty? failed) 0
+
+        (< attempt 3) (do
+                        (warn (format "Retrying %d autocomplete suggestions after attempt %d: %s"
+                                      (count failed) attempt first-failure))
+                        (Thread/sleep (* 1000 attempt))
+                        (recur (mapcat first failed) (inc attempt)))
+
+        (:items response) (do
+                            (error (format "Failed to merge %d autocomplete suggestions: %s"
+                                           (count failed) first-failure))
+                            (count failed))
+
+        :else (errors/internal-error!
+               (str "Failed to merge autocomplete suggestions: " (pr-str response)))))))
+
 (defn bulk-merge-autocomplete-suggestions
-  "Merges suggestion documents into the ones stored in Elasticsearch, retrying failures. Throws when
-  whole requests keep failing, so the provider event is retried."
+  "Merges suggestion documents into the ones stored in Elasticsearch, retrying failures. Returns the
+  number of suggestions that still failed. Throws when a whole request still fails."
   [context docs]
   (let [conn (indexer-util/context->conn context es-config/elastic-name)]
-    (doseq [docs-batch (partition-all (max-bulk-operations-per-request) docs)]
-      (loop [operations (suggestion-merge-operations docs-batch)
-             attempt 1]
-        (let [response (try
-                         (es-helper/bulk conn operations)
-                         (catch Exception e
-                           {:error (str e)}))
-              failed (failed-bulk-operations operations response)]
-          (cond
-            (empty? failed) nil
-
-            (< attempt 3) (do
-                            (warn (format "Retrying %d autocomplete suggestions after attempt %d: %s"
-                                          (count failed) attempt (pr-str (second (first failed)))))
-                            (Thread/sleep (* 1000 attempt))
-                            (recur (mapcat first failed) (inc attempt)))
-
-            (:items response) (error (format "Failed to merge %d autocomplete suggestions: %s"
-                                             (count failed)
-                                             (pr-str (second (first failed)))))
-
-            :else (errors/internal-error!
-                   (str "Failed to merge autocomplete suggestions: " (pr-str response)))))))))
+    (reduce (fn [num-failed docs-batch]
+              (+ num-failed (merge-suggestion-batch conn docs-batch)))
+            0
+            (partition-all (max-bulk-operations-per-request) docs))))
 
 (defn bulk-index-documents
   "Save a batch of documents in Elasticsearch."

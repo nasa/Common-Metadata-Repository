@@ -7,6 +7,7 @@
    [cmr.acl.acl-fetcher :as acl-fetcher]
    [cmr.common.config :refer [defconfig]]
    [cmr.common.log :as log :refer [info error]]
+   [cmr.common.services.errors :as errors]
    [cmr.common.util :as util :refer [defn-timed]]
    [cmr.elastic-utils.config :as es-config]
    [cmr.elastic-utils.es-helper :as es-helper]
@@ -170,6 +171,7 @@
             ;; ACLs match on the concept id and on parsed fields such as AccessConstraints.
             (let [parsed (assoc (cp/parse-concept context collection)
                                 :concept-id (:concept-id collection))]
+              ;; vec runs the lazy ACL matching inside this try.
               (assoc parsed :permissions (vec (collection-util/acls->coll-permitted-group-ids
                                                acls provider-id parsed))))
             (catch Exception e
@@ -230,7 +232,7 @@
 (declare context provider-id run-time)
 (defn-timed reindex-autocomplete-suggestions-for-provider
   "Reindex autocomplete suggestions for a given provider, stamped with the run-time shared by every
-  provider in the run."
+  provider in the run. Throws if any could not be saved, so the provider event is retried."
   [context provider-id run-time]
   (info "Reindexing autocomplete suggestions for provider" provider-id)
   (let [run-time (run-time-or-today run-time)
@@ -243,19 +245,24 @@
                                    :collection
                                    (service/determine-reindex-batch-size provider-id)
                                    {:provider-id provider-id :latest true})
-        [num-indexed suggestions] (reduce
-                                   (fn [[num-indexed suggestions] coll-batch]
-                                     (let [suggestions (merge-suggestions
-                                                        suggestions
-                                                        (collections->suggestion-docs
-                                                         context coll-batch provider-id))
-                                           num-indexed (+ num-indexed (count coll-batch))]
-                                       (if (> (count suggestions) max-pending-suggestions)
-                                         (do (save suggestions) [num-indexed {}])
-                                         [num-indexed suggestions])))
-                                   [0 {}]
-                                   latest-collection-batches)]
-    (save suggestions)
+        [num-indexed num-failed suggestions]
+        (reduce
+         (fn [[num-indexed num-failed suggestions] coll-batch]
+           (let [suggestions (merge-suggestions
+                              suggestions
+                              (collections->suggestion-docs context coll-batch provider-id))
+                 num-indexed (+ num-indexed (count coll-batch))]
+             (if (> (count suggestions) max-pending-suggestions)
+               [num-indexed (+ num-failed (save suggestions)) {}]
+               [num-indexed num-failed suggestions])))
+         [0 0 {}]
+         latest-collection-batches)
+        num-failed (+ num-failed (save suggestions))]
+    ;; Thrown last: the retry is hours later, and the rest of the provider shouldn't wait for it.
+    (when (pos? num-failed)
+      (errors/internal-error!
+       (format "Failed to merge %d autocomplete suggestions for provider [%s]"
+               num-failed provider-id)))
     num-indexed))
 
 (defn prune-stale-autocomplete-suggestions
