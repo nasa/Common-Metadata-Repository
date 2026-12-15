@@ -1,7 +1,9 @@
 Map d = params.doc;
 def cur = ctx._source['modified'];
+// order < 0: the new doc replaces the stored one; > 0: the stored one stays; 0: permissions merge.
 int order = cur == null ? -1 : cur.compareTo(d['modified']);
 if (order == 0) {
+  // _id is a hash, so different suggestions can share one; the smaller key wins.
   String curKey = ctx._source['fields'].toLowerCase() + '_' + ctx._source['type'];
   order = (d['fields'].toLowerCase() + '_' + d['type']).compareTo(curKey);
 }

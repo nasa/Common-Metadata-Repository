@@ -52,14 +52,17 @@
     (update-in concept [:concept-type] keyword)))
 
 (def ^:private concept-json-factory
-  "Some collections have more metadata than the 20,000,000 characters cheshire allows in a string."
+  "JSON factory without cheshire's 20,000,000 character string limit, which some collections'
+  metadata exceeds."
   (factory/make-json-factory {:max-input-string-length Integer/MAX_VALUE}))
 
 (defn parse-concepts
   "Parses the JSON list of concepts in a metadata db response body."
   [body]
-  (binding [factory/*json-factory* concept-json-factory]
-    (map finish-parse-concept (json/decode body true))))
+  (map finish-parse-concept
+       ;; decode is lazy, but its parser is created here and keeps this factory.
+       (binding [factory/*json-factory* concept-json-factory]
+         (json/decode body true))))
 
 (defn- request-concept
   "Requests a single concept from metadata db and parses it."

@@ -25,7 +25,7 @@
 (defn- reindex-permissions-and-suggestions
   []
   (index/wait-until-indexed)
-  ;; Its collection reindex events make the indexer reload the ACLs the suggestion reindex reads.
+  ;; This also makes the indexer reload the ACLs that the suggestion reindex reads.
   (ingest/reindex-collection-permitted-groups transmit-config/mock-echo-system-token)
   (index/wait-until-indexed)
   (index/reindex-suggestions)
