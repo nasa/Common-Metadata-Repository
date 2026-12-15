@@ -53,8 +53,10 @@
 
   (testing "Validation failures"
     (are [invalid-json errors]
-         (= errors
-            (json-schema/validate-json sample-json-schema (json/generate-string invalid-json)))
+         ;; Error order is not guaranteed by the underlying JSON schema validation library, so the
+         ;; error messages are sorted before comparison.
+         (= (sort errors)
+            (sort (json-schema/validate-json sample-json-schema (json/generate-string invalid-json))))
 
          {"alpha" "omega"}
          ["#: required key [bar] not found"]
