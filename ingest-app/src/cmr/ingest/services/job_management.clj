@@ -4,6 +4,7 @@
    [clojurewerkz.quartzite.jobs :as qj]
    [clojurewerkz.quartzite.scheduler :as qs]
    [clojurewerkz.quartzite.triggers :as qt]
+   [cmr.common.jobs :as common-jobs]
    [cmr.ingest.services.jobs :as jobs]))
 
 (defn- get-quartz-scheduler
@@ -42,6 +43,12 @@
   [scheduler key]
   (let [trigger-key (trigger-key key)]
     (str (. scheduler getTriggerState trigger-key))))
+
+(defn trigger-bulk-granule-task-cleanup-job
+  "Fires the granule bulk update task cleanup job now, on whichever ingest node picks it up."
+  [context]
+  (common-jobs/trigger-job (get-in context [:system :scheduler])
+                           jobs/BULK_GRAN_UPDATE_TASK_CLEANUP_JOB_KEY))
 
 (defn get-email-subscription-processing-job-state
   "Accepts the application context and returns the current

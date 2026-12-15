@@ -87,3 +87,11 @@
                "parent_collection_id" "delete_time" "granule_ur" "provider_id"]
               ["foo" "G7-PROV1" "<foo>" "ECHO10" 2 false "C5-PROV1" sql-timestamp "foo-ur" "PROV1"]]
              (fix-result (c/concept->insert-args concept true)))))))
+
+(deftest in-list-batches-test
+  (let [in-list-batches #'c/in-list-batches
+        items (range 600)
+        batches (in-list-batches items)]
+    (is (= (repeat 10 64) (map count batches)))
+    (is (= [1 2 3 3 3 3 3 3] (first (in-list-batches [1 2 3]))) "Pads short lists with the last item to 8")
+    (is (= (set items) (set (apply concat batches))))))

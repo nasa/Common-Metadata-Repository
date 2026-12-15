@@ -415,7 +415,7 @@
       "enum": ["CARTESIAN", "GEODETIC", "ORBIT", "NO_SPATIAL"]
     },
     "OrbitParameterExistsIfGranuleSpatialRepresentationIsOrbit": {
-      "$comment": "Checks if the Granule Spatial Representation value is Oribt, then the oribt parameter must exist.",
+      "$comment": "Checks if the Granule Spatial Representation value is Orbit, then the orbit parameter must exist.",
       "if": {"properties": {"GranuleSpatialRepresentation": {"const": "ORBIT"}}},
       "then": {"required": ["OrbitParameters"]}
     },    
@@ -816,7 +816,7 @@
     "TemporalResolutionType": {
       "oneOf": [{
         "type": "object",
-        "title": "Contant or Varies Resolution",
+        "title": "Constant or Varies Resolution",
         "additionalProperties": false,
         "description": "Describes the amount of time between measurements.",
         "properties": {

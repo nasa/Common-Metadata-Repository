@@ -5,7 +5,7 @@
    [clojure.string :as string]
    [cmr.common-app.config :as common-app-config]
    [cmr.common.config :refer [defconfig]]
-   [cmr.common.log :as log :refer (debug info error)]
+   [cmr.common.log :as log :refer (debug info error warn)]
    [cmr.common.mime-types :as mt]
    [cmr.common.services.errors :as errors]
    [cmr.common.time-keeper :as time-keeper]
@@ -587,25 +587,22 @@
           (data-granule-bulk-update/update-bulk-update-task-granule-status
            context task-id granule-ur bulk-update-service/failed-status message))))))
 
-(defn cleanup-bulk-granule-task-table
-  "Delete and export all granule bulk update tasks marked ready for deletion"
-  [context]
-  (try
-    (data-granule-bulk-update/cleanup-bulk-granule-tasks context)
-    (catch Exception e
-      (errors/throw-service-error
-       :error
-       [(format "Exception caught while attempting to cleanup granule bulk update tasks: %s" e)]))))
-
 (defn update-completed-task-status!
   "Finds incomplete bulk granule update tasks and marks them as complete if
   no granules remain to be processed."
   [context]
+  ;; Outside the try, which only logs at debug, so a bad setting fails the poll visibly.
+  (data-granule-bulk-update/validate-incomplete-cleanup-age!)
   (try
-    (when-let [incomplete-tasks (data-granule-bulk-update/get-incomplete-granule-task-ids context)]
-      (doseq [task incomplete-tasks]
+    (doseq [task (data-granule-bulk-update/get-incomplete-granule-task-ids context)]
+      (try
         (when (data-granule-bulk-update/task-completed? context task)
-          (data-granule-bulk-update/mark-task-complete context task))))
+          (data-granule-bulk-update/mark-task-complete context task))
+        (catch Exception e
+          ;; Cleanup may have deleted the task since it was listed.
+          (when-not (= :not-found (:type (ex-data e)))
+            (warn (format "Could not update the status of granule bulk update task %s: %s"
+                          task (.getMessage e)))))))
     (catch Exception e
       ;; not sure if this is the best way to handle this error, looks like a
       ;; bunch of noise during tests which has no impact.

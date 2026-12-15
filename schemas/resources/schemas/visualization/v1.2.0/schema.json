@@ -712,7 +712,7 @@
       ]
     },
     "OrbitParameterExistsIfGranuleSpatialRepresentationIsOrbit": {
-      "$comment": "Checks if the Granule Spatial Representation value is Oribt, then the oribt parameter must exist.",
+      "$comment": "Checks if the Granule Spatial Representation value is Orbit, then the orbit parameter must exist.",
       "if": {
         "properties": {
           "GranuleSpatialRepresentation": {
@@ -1209,7 +1209,7 @@
       "oneOf": [
         {
           "type": "object",
-          "title": "Contant or Varies Resolution",
+          "title": "Constant or Varies Resolution",
           "additionalProperties": false,
           "description": "Describes the amount of time between measurements.",
           "properties": {
@@ -1494,7 +1494,7 @@
               "required": ["StandardOrNRTExternalIdentifier", "BestAvailableExternalIdentifier", "GIBSTitle", "WorldviewTitle", "WorldviewSubtitle"]
             },
             "ProductMetadata": {
-              "$comment": "Table 3.1 2 in GIBS Imagery Provider ICD, Revision B, Fields at this level are all defined in ICD Table 3.1 2, exceptd ones with their own inline comment(s), from https://wiki.earthdata.nasa.gov/download/attachments/197006592/LayerMetadata_v1.0-0.json and ones with prefix ows: and wmts:, which are from OGC OWS and WMTS xsd files and ones commented as Experimental, which are based on discussions with stakeholders. Line 10,12-23,33,38  in umm-vis_v1.1.0_fields_check_mark_required_20250909.xlsx",
+              "$comment": "Table 3.1 2 in GIBS Imagery Provider ICD, Revision B, Fields at this level are all defined in ICD Table 3.1 2, except ones with their own inline comment(s), from https://wiki.earthdata.nasa.gov/download/attachments/197006592/LayerMetadata_v1.0-0.json and ones with prefix ows: and wmts:, which are from OGC OWS and WMTS xsd files and ones commented as Experimental, which are based on discussions with stakeholders. Line 10,12-23,33,38  in umm-vis_v1.1.0_fields_check_mark_required_20250909.xlsx",
               "description": "Fields within the GIBS visualization product metadata model that can be directly traced to items found in the underlying dataset and/or parameter metadata or are descriptions of the visualization process/product.",
               "type": "object",
               "additionalProperties": false,
@@ -1535,6 +1535,7 @@
                   "minItems": 1
                 },
                 "ParameterUnits": {
+                  "$comment": "Optional. Line 11/Column G in umm-vis_v1.2.0_fields_check_mark_required_20261117.xlsx",
                   "description": "The units for the parameter being visualized.",
                   "type": "array",
                   "items": {
@@ -1593,7 +1594,7 @@
                   ]
                 },
                 "TemporalCoverage": {
-                  "description": "A time interval specifying the start , end, and duration of the visualization products that will be generated. The ISO 8601 interval notation (PnYnMnDTnHnMnS) is used to specify the duration between images. For example, a product that is generated every day within 2013 would have the following temporal coverage: 2013-01-01/2013-12-31/P1D. If a layer has discontinuous ranges, they should be provided in a comma-separated list. Visualization products that have a nonstatic end-date should provide only the start date and interval (e.g. 2013-01-01/P1D). Note that files which represent a 5-day average, but are generated daily, would have a period of P1D.",
+                  "description": "A time interval specifying the start, end, and duration of the visualization products that will be generated. The ISO 8601 interval notation (PnYnMnDTnHnMnS) is used to specify the duration between images. For example, a product that is generated every day within 2013 would have the following temporal coverage: 2013-01-01/2013-12-31/P1D. If a layer has discontinuous ranges, they should be provided in a comma-separated list. Visualization products that have a nonstatic end-date should provide only the start date and interval (e.g. 2013-01-01/P1D). Note that files which represent a 5-day average, but are generated daily, would have a period of P1D.",
                   "$comment": "A pattern for full matching of iso 8601 can be overkill. More discussion with stakeholders about pattern detail is needed.",
                   "type": "string",
                   "minLength": 3
@@ -1671,19 +1672,16 @@
                   "type": "boolean"
                 },
                 "Daynight": {
-                  "$comment": "Line 13 in umm-vis_v1.1.0_field_value_match_pattern_fix_20251009.txt. LayerMetadata v1.0-0",
+                  "$comment": "Line 13 in umm-vis_v1.1.0_field_value_match_pattern_fix_20251009.txt. LayerMetadata v1.0-0. Line 33/Column F in umm-vis_v1.2.0_fields_check_mark_required_20261117.xlsx",
                   "description": "Whether the visualization layer represents data captured during the day, night (or both) as perceived during time of data acquisition.",
                   "title": "Day or Night",
-                  "type": "array",
-                  "uniqueItems": true,
-                  "maxItems": 2,
-                  "items": {
-                    "type": "string",
-                    "enum": [
-                      "day",
-                      "night"
-                    ]
-                  }
+                  "type": "string",
+                  "enum": [
+                    "Day",
+                    "Night",
+                    "Both",
+                    "N/A"
+                  ]
                 },
                 "OrbitTracks": {
                   "$comment": "LayerMetadata v1.0-0",
@@ -1754,7 +1752,7 @@
                   "type": "integer"
                 }
               },
-              "required": ["SourceDatasets", "ScienceParameters", "ParameterUnits",  "Measurement", "DataResolution", "GranuleOrComposite", "DataDayBreak", "VisualizationLatency", "UpdateInterval", "TemporalCoverage", "WGS84SpatialCoverage", "NativeSpatialCoverage", "AscendingOrDescending", "Daynight", "Ongoing"]
+              "required": ["SourceDatasets", "ScienceParameters", "Measurement", "DataResolution", "GranuleOrComposite", "DataDayBreak", "VisualizationLatency", "UpdateInterval", "TemporalCoverage", "WGS84SpatialCoverage", "NativeSpatialCoverage", "AscendingOrDescending", "Daynight", "Ongoing"]
             }
           },
           "required": ["ProductIdentification", "ProductMetadata"]
@@ -1876,7 +1874,7 @@
                   }
                 },
                 "InterpolationMethod": {
-                  "description": "Ineterpolation method used",
+                  "description": "Interpolation method used",
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 256
@@ -1912,7 +1910,7 @@
                   }
                 }
               },
-              "required": ["VariableName", "OutputCRS", "OutputFormat", "Services"]
+              "required": ["VariableName"]
             },
             "MRF": {
               "$comment": "Table 4.1 2 in GIBS Imagery Provider ICD, Revision B, Table 3.1 1 in GIBS Imagery Provider ICD, Revision B. Line 58-66,74 in umm-vis_v1.1.0_fields_check_mark_required_20250909.xlsx",
@@ -1933,11 +1931,10 @@
                 "SourceResolution": {
                   "description": "An indication of whether the resolution of the source visualization file(s) will match one of GIBS' access resolutions or will be in data's the native resolution",
                   "type": "string",
-                  "$comment": "Value '0.25°' appears in GIBS ICD Appendix - PODAAC_v1_21.xlsx, but not in ICD document",
+                  "$comment": "Should only be \"GIBS\" or \"Native\". Line 59/Column H in umm-vis_v1.2.0_fields_check_mark_required_20261117.xlsx",
                   "enum": [
                     "GIBS",
-                    "Native",
-                    "0.25°"
+                    "Native"
                   ]
                 },
                 "SourceFormat": {
@@ -1965,10 +1962,18 @@
                   ]
                 },
                 "SourceNoDataIndexOrRGB": {
+                  "$comment": "Optional. Line 62/Column G in umm-vis_v1.2.0_fields_check_mark_required_20261117.xlsx",
                   "description": "The palette entry index that is designated as the \"No Data\" value in the associated colormap for raster visualization products with a Source Color Model value of 'Indexed RGBA', 'Hybrid RGBA', or 'Indexed Grayscale' OR The RGB value to be used as \"No Data\" value for raster visualization products with a Source Color Model value of 'Full-Color RGB' or 'Full-Color RGBA'.",
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 64
+                  "oneOf": [
+                    {
+                      "type":"integer"
+                    },
+                    {
+                      "type":"string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  ]
                 },
                 "SourceCoverage": {
                   "description": "The geographic coverage type of the source visualization file(s).",
@@ -1983,7 +1988,7 @@
                 "OutputProjection": {
                   "description": "The EPSG code identifying the projection of the output visualization product generated and served by GIBS.",
                   "type": "string",
-                  "$comment": "Table 4.1.7-1 in in GIBS Imagery Provider ICD, Revision B",
+                  "$comment": "Table 4.1.7-1 in GIBS Imagery Provider ICD, Revision B",
                   "enum": [
                     "EPSG:4326",
                     "EPSG:3413",
@@ -2016,7 +2021,7 @@
                   ]
                 }
               },
-              "required": ["SourceProjection", "SourceResolution", "SourceFormat", "SourceColorModel", "SourceNoDataIndexOrRGB", "SourceCoverage", "OutputProjection", "OutputResolution", "OutputFormat"]
+              "required": ["SourceProjection", "SourceResolution", "SourceFormat", "SourceColorModel", "SourceCoverage", "OutputProjection", "OutputResolution", "OutputFormat"]
             }
           },
           "anyOf": [

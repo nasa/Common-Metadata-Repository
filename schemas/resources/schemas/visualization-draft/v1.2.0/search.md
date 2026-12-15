@@ -201,7 +201,7 @@ __Sample response__
                         "ColorMap": "colormap is embedded in the tif file",
                         "Ongoing": true,
                         "RetentionPeriod": -1,
-                        "Daynight": ["day"],
+                        "Daynight": "Day",
                         "OrbitTracks": [
                             "OrbitTracks_Landsat-8_Descending",
                             "OrbitTracks_Sentinel-2A_Descending",

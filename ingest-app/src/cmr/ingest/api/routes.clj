@@ -92,7 +92,7 @@
      (POST "/trigger-granule-task-cleanup-job"
            {ctx :request-context}
            (acl/verify-ingest-management-permission ctx :update)
-           (jobs/trigger-bulk-granule-update-task-table-cleanup ctx)
+           (jm/trigger-bulk-granule-task-cleanup-job ctx)
            {:status 200})
      (POST "/trigger-email-subscription-processing"
            {ctx :request-context params :params}
