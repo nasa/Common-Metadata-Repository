@@ -1,8 +1,10 @@
 (ns cmr.ingest.services.event-handler
  (:require
+  [cmr.common.log :refer [warn]]
   [cmr.ingest.config :as config]
   [cmr.ingest.services.bulk-update-service :as bulk-update]
   [cmr.ingest.services.granule-bulk-update-service :as granule-bulk-update-service]
+  [cmr.ingest.services.job-management :as job-management]
   [cmr.message-queue.queue.queue-protocol :as queue-protocol]))
 
 (defmulti handle-provider-event
@@ -47,9 +49,13 @@
    (:bulk-update-params message)
    (:user-id message)))
 
+;; Only published by nodes still on the release before CMR-11645; remove once none remain.
 (defmethod handle-provider-event :granule-bulk-update-task-cleanup
   [context _message]
-  (granule-bulk-update-service/cleanup-bulk-granule-task-table context))
+  (try
+    (job-management/trigger-bulk-granule-task-cleanup-job context)
+    (catch Exception e
+      (warn "Ignoring old granule bulk update task cleanup event:" (.getMessage e)))))
 
 ;; Default ignores the provider event. There may be provider events we don't care about.
 (defmethod handle-provider-event :default
