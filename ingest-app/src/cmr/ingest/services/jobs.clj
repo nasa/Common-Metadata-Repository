@@ -1,6 +1,7 @@
 (ns cmr.ingest.services.jobs
   "This contains the scheduled jobs for the ingest application."
   (:require
+   [clj-time.core :as t]
    [clojure.spec.alpha :as s]
    [cmr.acl.acl-fetcher :as acl-fetcher]
    [cmr.common.config :as cfg :refer [defconfig]]
@@ -221,16 +222,17 @@
 (defn trigger-autocomplete-suggestions-reindex
   "Triggers an autocomplete reindex for all providers followed by a prune to remove stale suggestions."
   [context]
-  (let [providers (map :provider-id (mdb/get-providers context))]
+  (let [providers (map :provider-id (mdb/get-providers context))
+        run-time (str (t/now))]
     (info "Sending events to reindex autocomplete suggestions in providers:" (pr-str providers))
     (doseq [provider providers]
       (ingest-events/publish-provider-event
        context
-       (ingest-events/provider-autocomplete-suggestion-reindexing-event provider)))
+       (ingest-events/provider-autocomplete-suggestion-reindexing-event provider run-time)))
     (info "Sending event to prune autocomplete suggestions.")
     (ingest-events/publish-provider-event
      context
-     (ingest-events/autocomplete-suggestion-prune-event))))
+     (ingest-events/autocomplete-suggestion-prune-event run-time))))
 
 (def-stateful-job BulkUpdateStatusTableCleanup
   [_ system]
@@ -282,8 +284,8 @@
     :daily-at-hour-and-minute [12 20]}
 
    {:job-type ReindexAutocompleteSuggestions
-    ;; Run everyday at 13:20. Chosen to be offset from the last job
-    :daily-at-hour-and-minute [13 20]}
+    ;; Everyday at 11:50 am so it's before the reindex all collections job, which shares its queue
+    :daily-at-hour-and-minute [11 50]}
 
    {:job-type BulkGranUpdateTaskCleanup
     :job-key BULK_GRAN_UPDATE_TASK_CLEANUP_JOB_KEY

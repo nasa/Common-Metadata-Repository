@@ -106,7 +106,7 @@
          (errors/throw-service-error :not-found err-msg))
 
        200
-       (map mdb2/finish-parse-concept (json/decode (:body response) true))
+       (mdb2/parse-concepts (:body response))
 
        ;; default
        (errors/internal-error!
@@ -144,7 +144,7 @@
          (errors/throw-service-error :not-found err-msg))
 
        200
-       (map mdb2/finish-parse-concept (json/decode (:body response) true))
+       (mdb2/parse-concepts (:body response))
 
        ;; default
        (errors/internal-error! (str "Get latest concept revisions failed. MetadataDb app response status code: "
@@ -175,7 +175,7 @@
   (let [{:keys [status body]} (find-concepts-raw context params concept-type)
         status (int status)]
     (case status
-      200 (map mdb2/finish-parse-concept (json/decode body true))
+      200 (mdb2/parse-concepts body)
       ;; default
       (errors/internal-error!
         (format "%s search failed. status: %s body: %s"
@@ -188,7 +188,7 @@
   (let [{:keys [status body]} (find-concepts-raw context (assoc params :latest true) concept-type)
         status (int status)]
     (case status
-      200 (first (map mdb2/finish-parse-concept (json/decode body true)))
+      200 (first (mdb2/parse-concepts body))
       404 (errors/throw-service-error :not-found body)
       ;; default
       (errors/internal-error!

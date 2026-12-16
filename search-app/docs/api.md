@@ -1515,6 +1515,8 @@ Auto-completion assistance for building queries. This functionality may be used 
 
 Collection facet autocompletion results are paged. See [Paging Details](#paging-details) for more information on how to page through autocomplete search results.
 
+Suggestions are limited to what the caller may see: without a token, only values from public collections; with a token, also values from collections granted to registered users or to the user's groups.
+
 #### Autocompletion of Science Keywords
 In the case of science keywords, the `fields` property may be used to determine the hierarchy of the term. The structure of the `fields` field is a colon (`:`) separated list in the following sequence:
 
