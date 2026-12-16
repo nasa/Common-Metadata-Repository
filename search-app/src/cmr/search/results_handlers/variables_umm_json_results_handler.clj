@@ -26,7 +26,7 @@
 (defmethod results-helper/elastic-result+metadata->umm-json-item :variable
   [_concept-type elastic-result metadata]
   (let [base-result-item {:meta (results-helper/elastic-result->meta :variable elastic-result)
-                          :umm (json/decode metadata)}
+                          :umm (results-helper/encoded-json metadata)}
         associated-concepts (elastic-result->associated-concepts elastic-result)]
     (if associated-concepts
       (assoc base-result-item :associations associated-concepts)

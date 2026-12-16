@@ -53,7 +53,7 @@
 (defmethod results-helper/elastic-result+metadata->umm-json-item :collection
   [concept-type elastic-result metadata]
   {:meta (collection-elastic-result->meta elastic-result)
-   :umm (json/decode metadata)})
+   :umm (results-helper/encoded-json metadata)})
 
 (defmethod elastic-results/elastic-results->query-results [:collection :umm-json-results]
   [context query elastic-results]

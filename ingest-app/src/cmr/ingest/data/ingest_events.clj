@@ -44,14 +44,16 @@
 
 (defn provider-autocomplete-suggestion-reindexing-event
   "Create an event representing an autocomplete suggestion reindex command."
-  [provider-id]
+  [provider-id run-time]
   {:action :provider-autocomplete-suggestion-reindexing
-   :provider-id provider-id})
+   :provider-id provider-id
+   :run-time run-time})
 
 (defn autocomplete-suggestion-prune-event
   "Create an event representing an autocomplete suggestion prune command."
-  []
-  {:action :autocomplete-suggestion-prune})
+  [run-time]
+  {:action :autocomplete-suggestion-prune
+   :run-time run-time})
 
 (defn provider-create-event
   "Creates an event representing a provider being created."
@@ -108,8 +110,3 @@
    :task-id task-id
    :bulk-update-params instruction
    :user-id user-id})
-
-(defn granule-bulk-update-task-cleanup-event
- "Create an event representing a granule bulk update cleanup event"
- []
- {:action :granule-bulk-update-task-cleanup})

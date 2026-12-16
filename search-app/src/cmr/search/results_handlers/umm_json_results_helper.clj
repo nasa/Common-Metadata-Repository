@@ -1,6 +1,8 @@
 (ns cmr.search.results-handlers.umm-json-results-helper
   "Helper functions and definitions for handling common umm-json results format."
   (:require
+   [cheshire.factory :as factory]
+   [cheshire.generate :as generate]
    [clojure.edn :as edn]
    [clojure.string :as string]
    [cmr.common.mime-types :as mt]
@@ -8,7 +10,33 @@
    [cmr.common.util :as util]
    [cmr.elastic-utils.search.es-results-to-query-results :as er-to-qr]
    [cmr.search.data.metadata-retrieval.metadata-cache :as metadata-cache]
-   [cmr.search.results-handlers.results-handler-util :as rs-util]))
+   [cmr.search.results-handlers.results-handler-util :as rs-util])
+  (:import
+   (com.fasterxml.jackson.core JsonFactory JsonGenerator)))
+
+(deftype EncodedJson [^String json])
+
+(def ^:private ^JsonFactory parser-factory
+  "Cheshire's default JSON factory settings, with field names canonicalized so the same UMM keys
+   aren't allocated again for every document."
+  (factory/make-json-factory {:canonicalize-field-names true}))
+
+(generate/add-encoder
+ EncodedJson
+ (fn [^EncodedJson value ^JsonGenerator generator]
+   ;; Copied token by token rather than written raw so stored native documents come out compact.
+   (with-open [parser (.createParser parser-factory ^String (.json value))]
+     (if (.nextToken parser)
+       (.copyCurrentStructure generator parser)
+       ;; Blank metadata decoded to nil before, so keep writing null for it.
+       (.writeNull generator)))))
+
+(defn encoded-json
+  "Wraps a JSON string so cheshire writes it into a response without decoding it into Clojure data.
+   Returns nil for nil, as decoding did."
+  [^String json]
+  (when json
+    (->EncodedJson json)))
 
 (def meta-fields
   "Defines the fields in elastic search we retrieve to populate the meta fields in the response."

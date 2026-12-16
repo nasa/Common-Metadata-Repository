@@ -23,7 +23,7 @@
 (def es-deps-target-path
   "es-deps")
 
-(def elastic-version "8.19.17")
+(def elastic-version "8.19.26")
 
 (defproject nasa-cmr/cmr-es-spatial-plugin "0.1.0-SNAPSHOT"
   :description "A Elastic Search plugin that enables spatial search entirely within elastic."
@@ -53,7 +53,7 @@
                                                      org.lz4/lz4-java
                                                      org.jruby.joni/joni
                                                      org.jruby.jcodings/jcodings]]
-                                       [at.yawk.lz4/lz4-java "1.11.1"]
+                                       [at.yawk.lz4/lz4-java "1.11.4"]
 
                                        [org.clojure/tools.reader "1.4.0"]
                                        [org.yaml/snakeyaml "1.31"]]}

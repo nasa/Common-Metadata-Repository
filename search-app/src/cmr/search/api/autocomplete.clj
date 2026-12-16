@@ -2,7 +2,6 @@
   "Defines the API for autocomplete-suggest in the CMR."
   (:require
     [clojure.string :as string]
-    [cmr.acl.core :as acl-core]
     [cmr.common-app.api.routes :as common-routes]
     [cmr.elastic-utils.search.es-params-converter :as common-params]
     [cmr.common.mime-types :as mt]
@@ -44,8 +43,8 @@
 
 (defn- process-autocomplete-query
   "Process and autocomplete and return value"
-  [ctx term types params token]
-  (let [results (ac/autocomplete ctx term types params token)
+  [ctx term types params]
+  (let [results (ac/autocomplete ctx term types params)
         headers (ac-results->response-header-map results)
         body (ac-results->response-body results)]
     {:status 200
@@ -60,11 +59,10 @@
                             (pv/validate-parameters :autocomplete params)
                             (common-params/default-parse-query-level-params :autocomplete params))
         query (lower-case-and-trim (:q params))
-        types (:type params)
-        token (acl-core/get-token params headers)]
+        types (:type params)]
     (when (empty? query)
       (svc-errors/throw-service-errors :bad-request ["Missing param [q]"]))
-    (process-autocomplete-query ctx query types opts token)))
+    (process-autocomplete-query ctx query types opts)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Route Definitions
