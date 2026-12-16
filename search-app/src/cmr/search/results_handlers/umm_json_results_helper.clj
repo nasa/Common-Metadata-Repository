@@ -38,6 +38,21 @@
   (when json
     (->EncodedJson json)))
 
+(deftype RawJson [^String json])
+
+(generate/add-encoder
+ RawJson
+ (fn [^RawJson value ^JsonGenerator generator]
+   (.writeRawValue generator ^String (.json value))))
+
+(defn raw-json
+  "Wraps a JSON string so cheshire copies it into a response as is, without parsing it. Only use this
+   for JSON that the CMR generated, since it must be valid and is expected to be compact. Anything
+   else should use encoded-json."
+  [^String json]
+  (when-not (string/blank? json)
+    (->RawJson json)))
+
 (def meta-fields
   "Defines the fields in elastic search we retrieve to populate the meta fields in the response."
   ["concept-id"
@@ -115,14 +130,17 @@
         tuples (mapv (partial elastic-result->tuple concept-type) elastic-matches)
         concepts (metadata-cache/get-formatted-concept-revisions
                   context concept-type tuples (assoc result-format :format :umm-json))
-        ;; Convert concepts into items with parsed umm.
-        items (mapv (fn [elastic-result concept]
-                      (if (:deleted concept)
-                        {:meta (elastic-result->meta concept-type elastic-result)}
-                        (elastic-result+metadata->umm-json-item
-                         concept-type elastic-result (:metadata concept))))
+        ;; Concepts that could not be found may be left out, so they can't be paired by position.
+        concepts-by-tuple (into {} (map (juxt (juxt :concept-id :revision-id) identity)) concepts)
+        ;; Convert concepts into items with encoded umm.
+        items (mapv (fn [elastic-result tuple]
+                      (let [concept (get concepts-by-tuple tuple)]
+                        (if (:deleted concept)
+                          {:meta (elastic-result->meta concept-type elastic-result)}
+                          (elastic-result+metadata->umm-json-item
+                           concept-type elastic-result (:metadata concept)))))
                     elastic-matches
-                    concepts)]
+                    tuples)]
     (results/map->Results {:hits hits
                            :timed-out timed-out
                            :items items
