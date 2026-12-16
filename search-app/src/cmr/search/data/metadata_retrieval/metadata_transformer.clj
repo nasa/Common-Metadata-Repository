@@ -217,15 +217,17 @@
   [context concepts target-format]
   (if (= :native target-format)
     concepts
-    (u/fast-map (fn [concept]
-                  (if (or (:deleted concept)
-                          (cs/generic-concept? (:concept-type concept)))
-                    ;; A deleted or generic concept needs no transformation.
-                    (assoc concept
-                           :format (mt/format->mime-type target-format))
-                    (assoc concept
-                           :format (mt/format->mime-type target-format)
-                           :metadata (transform context
-                                                (assoc concept :num-concepts (count concepts))
-                                                target-format))))
-                concepts)))
+    ;; The number of concepts is only used for logging. Counting a lazy sequence is slow, so count once.
+    (let [num-concepts (count concepts)]
+      (u/fast-map (fn [concept]
+                    (if (or (:deleted concept)
+                            (cs/generic-concept? (:concept-type concept)))
+                      ;; A deleted or generic concept needs no transformation.
+                      (assoc concept
+                             :format (mt/format->mime-type target-format))
+                      (assoc concept
+                             :format (mt/format->mime-type target-format)
+                             :metadata (transform context
+                                                  (assoc concept :num-concepts num-concepts)
+                                                  target-format))))
+                  concepts))))
