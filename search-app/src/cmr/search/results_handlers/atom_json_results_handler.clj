@@ -3,6 +3,7 @@
   (:require
    [camel-snake-kebab.core :as csk]
    [cheshire.core :as json]
+   [cheshire.generate :as generate]
    [clj-time.core :as time]
    [cmr.common-app.services.search :as qs]
    [cmr.elastic-utils.search.es-results-to-query-results :as elastic-results]
@@ -13,7 +14,9 @@
    [cmr.search.results-handlers.results-handler-util :as rs-util]
    [cmr.search.services.query-execution.facets.facets-results-feature :as frf]
    [cmr.search.services.query-execution.granule-counts-results-feature :as gcrf]
-   [cmr.search.services.url-helper :as url]))
+   [cmr.search.services.url-helper :as url])
+  (:import
+   (com.fasterxml.jackson.core JsonGenerator)))
 
 (doseq [concept-type [:collection :granule]]
   (defmethod elastic-search-index/concept-type+result-format->fields [concept-type :json]
@@ -31,6 +34,35 @@
   (->> results
        :items
        (map :id)))
+
+(deftype GranuleLinks [granule-links inherited-links])
+
+(defn- write-link-field
+  "Writes a field of a link if it has a value"
+  [^JsonGenerator generator ^String field ^String value]
+  (when (seq value)
+    (.writeStringField generator field value)))
+
+(generate/add-encoder
+ GranuleLinks
+ (fn [^GranuleLinks links ^JsonGenerator generator]
+   ;; The links are copied from the index to the response without building a map for each one. Fields
+   ;; are written in the same order as atom/atom-link->attribute-map.
+   (.writeStartArray generator)
+   (atom/reduce-granule-links
+    (fn [_ href link-type title mime-type size]
+      (.writeStartObject generator)
+      (write-link-field generator "length" size)
+      (write-link-field generator "rel" (atom/link-type->link-type-uri (keyword link-type)))
+      (write-link-field generator "type" mime-type)
+      (write-link-field generator "title" title)
+      (write-link-field generator "hreflang" "en-US")
+      (write-link-field generator "href" href)
+      (.writeEndObject generator))
+    nil
+    (.granule-links links))
+   (run! #(generate/encode-map % generator) (.inherited-links links))
+   (.writeEndArray generator)))
 
 (defmulti atom-reference->json
   "Converts a search result atom reference into json"
@@ -106,7 +138,7 @@
   (let [{:keys [id title updated dataset-id producer-gran-id size original-format
                 data-center start-date end-date atom-links online-access-flag browse-flag
                 collection-concept-id day-night cloud-cover coordinate-system shapes
-                orbit orbit-calculated-spatial-domains]} reference
+                orbit orbit-calculated-spatial-domains inherited-links]} reference
         shape-result (atom-spatial/shapes->json shapes)
         result (merge {:id id
                        :title title
@@ -119,7 +151,8 @@
                        :data_center data-center
                        :time_start start-date
                        :time_end end-date
-                       :links (seq (map atom/atom-link->attribute-map atom-links))
+                       :links (when (or (seq atom-links) (seq inherited-links))
+                                (->GranuleLinks atom-links inherited-links))
                        :online_access_flag online-access-flag
                        :browse_flag browse-flag
                        :day_night_flag day-night
@@ -147,7 +180,7 @@
   [context echo-compatible? include-facets? concept-type results]
   (let [{:keys [items facets]} results
         items (if (= :granule concept-type)
-                (atom/append-collection-links context items)
+                (atom/add-inherited-links context items)
                 items)]
     {:feed
      (util/remove-nil-keys
