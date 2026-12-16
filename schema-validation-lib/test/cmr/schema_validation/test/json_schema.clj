@@ -53,8 +53,8 @@
 
   (testing "Validation failures"
     (are [invalid-json errors]
-         (= errors
-            (json-schema/validate-json sample-json-schema (json/generate-string invalid-json)))
+         (= (sort errors)
+            (sort (json-schema/validate-json sample-json-schema (json/generate-string invalid-json))))
 
          {"alpha" "omega"}
          ["#: required key [bar] not found"]
