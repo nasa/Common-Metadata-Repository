@@ -2,7 +2,7 @@
   (:require
    [clj-time.core :as t]
    [clojure.string :as string]
-   [clojure.test :refer [are deftest is]]
+   [clojure.test :refer [are deftest is testing]]
    [cmr.common.xml :as cx]))
 
 (deftest remove-xml-processing-instructions-test
@@ -53,6 +53,39 @@
        "ovarb" [:inner :bravo]
        nil [:foo]
        nil [:inner :foo]))
+
+(deftest first-match-test
+  (let [parsed (cx/parse-str "<top>
+                                <group><other>0</other></group>
+                                <group><value/></group>
+                                <group><value id=\"2\">1986-10-14T04:03:27.456Z</value></group>
+                                <group><value id=\"3\">not a date</value></group>
+                              </top>")
+        path [:group :value]]
+    (testing "searches later siblings when an earlier one does not contain the whole path"
+      (is (= {:tag :value :attrs {} :content []}
+             (into {} (cx/element-at-path parsed path))))
+      (is (= [] (cx/content-at-path parsed path))))
+    (testing "strings skip elements without content"
+      (is (= "1986-10-14T04:03:27.456Z" (cx/string-at-path parsed path))))
+    (testing "single values match the first of all values"
+      (is (= (first (cx/elements-at-path parsed path)) (cx/element-at-path parsed path)))
+      (is (= (first (cx/contents-at-path parsed path)) (cx/content-at-path parsed path)))
+      (is (= (first (cx/strings-at-path parsed path)) (cx/string-at-path parsed path))))
+    (testing "values after the first are not parsed"
+      (is (= (t/date-time 1986 10 14 4 3 27 456) (cx/datetime-at-path parsed path)))))
+  (testing "elements after the first match are not visited"
+    (let [content (cons {:tag :value :content ["1"]}
+                        (lazy-seq (throw (Exception. "Looked past the first match"))))
+          element {:tag :top :content content}]
+      (is (= "1" (cx/string-at-path element [:value])))
+      (is (= ["1"] (cx/content-at-path element [:value])))
+      (is (= (first content) (cx/element-at-path element [:value])))))
+  (testing "an empty path is the element itself"
+    (is (= parsed-sample-xml (cx/element-at-path parsed-sample-xml []))))
+  (testing "nil element"
+    (is (nil? (cx/element-at-path nil [:value])))
+    (is (nil? (cx/string-at-path nil [:value])))))
 
 (deftest long-at-path-test
   (is (= 45 (cx/long-at-path parsed-sample-xml [:inner :alpha])))
