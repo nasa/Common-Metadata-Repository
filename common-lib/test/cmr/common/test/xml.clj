@@ -13,7 +13,12 @@
           "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>"
           "<!DOCTYPE NAME SYSTEM \"names.dtd\">"
           expected)]
-    (is (= expected (cx/remove-xml-processing-instructions with-processing-ins)))))
+    (is (= expected (cx/remove-xml-processing-instructions with-processing-ins)))
+    (is (= expected (cx/remove-xml-processing-instructions expected)))
+    (is (= expected
+           (cx/remove-xml-processing-instructions (str "<?xml version=\"1.0\"?>" expected))
+           (cx/remove-xml-processing-instructions (str "<!DOCTYPE NAME>" expected))))
+    (is (= "" (cx/remove-xml-processing-instructions "")))))
 
 
 (def sample-xml

@@ -30,14 +30,20 @@
    org.xml.sax.SAXParseException
    org.xml.sax.XMLReader))
 
+(defn- remove-matches
+  "Removes the matches of regex from s. All matches must start with the given prefix. Searching for a
+  fixed prefix first is much faster than searching for a regular expression that isn't there."
+  [s prefix regex]
+  (if (string/includes? s prefix)
+    (string/replace s regex "")
+    s))
+
 (defn remove-xml-processing-instructions
   "Removes xml processing instructions from XML so it can be embedded in another XML document"
   [xml]
-  (let [processing-regex #"<\?.*?\?>"
-        doctype-regex #"<!DOCTYPE.*?>"]
-    (-> xml
-        (string/replace processing-regex "")
-        (string/replace doctype-regex ""))))
+  (-> xml
+      (remove-matches "<?" #"<\?.*?\?>")
+      (remove-matches "<!DOCTYPE" #"<!DOCTYPE.*?>")))
 
 (defn escape-xml
   "Escape special characters in given string for xml representation."
