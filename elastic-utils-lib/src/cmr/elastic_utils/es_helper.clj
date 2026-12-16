@@ -11,9 +11,10 @@
    [cmr.transmit.config :as t-config]))
 
 (defn search
-  "Performs a search query across one or more indexes"
+  "Performs a search query across one or more indexes. Counts every match unless opts contains
+  :track_total_hits false."
   [conn index _mapping-type opts]
-  (let [qk [:search_type :scroll :routing :preference :ignore_unavailable]
+  (let [qk [:search_type :scroll :routing :preference :ignore_unavailable :track_total_hits]
         qp (merge {:track_total_hits true}
                   (select-keys opts qk))
         body (apply dissoc opts qk)
