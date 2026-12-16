@@ -3,6 +3,8 @@ import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from functools import cached_property
 from urllib.parse import parse_qs
 
 import httpx
@@ -29,8 +31,9 @@ HOP_HEADERS = frozenset(
         "trailer",
         "transfer-encoding",
         "upgrade",
-        # httpx decompresses transparently; these headers reflect the
-        # compressed transport and must not be forwarded as-is
+        # These describe the body as the backend sent it. client_response
+        # restores content-encoding when it forwards the body still compressed,
+        # and the framework computes content-length.
         "content-encoding",
         "content-length",
     }
@@ -163,11 +166,70 @@ def filter_hop_headers(headers: httpx.Headers) -> dict:
     }
 
 
+@dataclass
+class BackendResponse:
+    """A backend response whose body is still encoded as the backend sent it."""
+
+    status_code: int
+    headers: httpx.Headers
+    raw_body: bytes
+
+    @property
+    def is_gzipped(self) -> bool:
+        encoding = self.headers.get("content-encoding", "")
+        return encoding.strip().lower() == "gzip"
+
+    @property
+    def min_decoded_size(self) -> int:
+        """Lower bound on the decompressed size, found without decompressing.
+        A gzip body ends with its uncompressed length."""
+        if self.is_gzipped:
+            return int.from_bytes(self.raw_body[-4:], "little")
+        return len(self.raw_body)
+
+    @cached_property
+    def decoded(self) -> httpx.Response:
+        """The response with its body decompressed, at most once and only if used."""
+        return httpx.Response(
+            self.status_code, headers=self.headers, content=self.raw_body
+        )
+
+
+def accepts_gzip(request: Request) -> bool:
+    """Whether the client's Accept-Encoding allows a gzip response."""
+    qualities = {}
+    for item in ",".join(request.headers.getlist("accept-encoding")).split(","):
+        coding, _, weight = item.partition(";")
+        try:
+            quality = float(weight.partition("=")[2]) if weight.strip() else 1.0
+        except ValueError:
+            quality = 0.0
+        qualities[coding.strip().lower()] = quality
+    return qualities.get("gzip", qualities.get("*", 0.0)) > 0
+
+
+def client_response(
+    request: Request, backend_response: BackendResponse, request_id: str
+) -> Response:
+    """Build the client's response, passing a gzipped body through untouched
+    unless the client does not accept gzip."""
+    headers = filter_hop_headers(backend_response.headers)
+    headers["CMR-Request-Id"] = request_id
+    if backend_response.is_gzipped and accepts_gzip(request):
+        headers["content-encoding"] = "gzip"
+        body = backend_response.raw_body
+    else:
+        body = backend_response.decoded.content
+    return Response(
+        content=body, status_code=backend_response.status_code, headers=headers
+    )
+
+
 async def forward_to_backend(
     request: Request,
     path: str,
     request_id: str = "",
-) -> httpx.Response:
+) -> BackendResponse:
     """Forward request to the backend, preserving headers, body, and query
     string verbatim. Injects cmr-request-id for log correlation."""
     backend: httpx.AsyncClient = request.app.state.backend
@@ -187,16 +249,12 @@ async def forward_to_backend(
     query = str(request.url.query)
     url = f"/{path}?{query}" if query else f"/{path}"
 
-    if request.method == "GET":
-        response = await backend.get(url, headers=headers)
-    else:
-        body = await request.body()
-        response = await backend.request(
-            request.method,
-            url,
-            headers=headers,
-            content=body,
-        )
+    body = None if request.method == "GET" else await request.body()
+    # Stream so the raw bytes can be read; httpx decompresses non-streamed bodies
+    async with backend.stream(
+        request.method, url, headers=headers, content=body
+    ) as response:
+        raw_body = b"".join([chunk async for chunk in response.aiter_raw()])
 
     logger.debug(
         "backend_response_headers",
@@ -206,10 +264,10 @@ async def forward_to_backend(
             "status_code": response.status_code,
             "content_encoding": response.headers.get("content-encoding"),
             "content_length_header": response.headers.get("content-length"),
-            "actual_content_bytes": len(response.content),
+            "actual_content_bytes": len(raw_body),
         },
     )
-    return response
+    return BackendResponse(response.status_code, response.headers, raw_body)
 
 
 @app.get("/health/shallow")
@@ -358,8 +416,7 @@ async def proxy(request: Request, path: str):
                 content={"errors": ["Backend unavailable"]},
                 headers={"CMR-Request-Id": request_id},
             )
-        resp_headers = filter_hop_headers(backend_response.headers)
-        resp_headers["CMR-Request-Id"] = request_id
+        response = client_response(request, backend_response, request_id)
         logger.info(
             "request_completed",
             extra={
@@ -369,16 +426,12 @@ async def proxy(request: Request, path: str):
                 "bypass": True,
                 "cache_hit": False,
                 "status_code": backend_response.status_code,
-                "response_bytes": len(backend_response.content),
+                "response_bytes": len(response.body),
                 "duration_ms": round((time.monotonic() - t0) * 1000),
                 "provider": params.get("provider"),
             },
         )
-        return Response(
-            content=backend_response.content,
-            status_code=backend_response.status_code,
-            headers=resp_headers,
-        )
+        return response
 
     # Classify the request into a traffic lane based on query parameters
     lanes_config = request.app.state.lanes_config
@@ -467,12 +520,18 @@ async def proxy(request: Request, path: str):
                     headers={"CMR-Request-Id": request_id},
                 )
 
-            # Cache successful responses if this lane has a TTL
+            # Cache successful responses if this lane has a TTL, without
+            # decompressing any that are too large to be stored
             cache_stored = False
-            if toggles["cache_enabled"] and lane.cache_ttl > 0 and 200 <= backend_response.status_code < 300:
+            if (
+                toggles["cache_enabled"]
+                and lane.cache_ttl > 0
+                and 200 <= backend_response.status_code < 300
+                and backend_response.min_decoded_size <= cache.max_response_bytes
+            ):
                 response_data = {
                     "status_code": backend_response.status_code,
-                    "body": backend_response.text,
+                    "body": backend_response.decoded.text,
                     "headers": filter_hop_headers(backend_response.headers),
                 }
                 try:
@@ -482,7 +541,7 @@ async def proxy(request: Request, path: str):
                         query_string,
                         auth_token,
                         response_data,
-                        len(backend_response.content),
+                        len(backend_response.decoded.content),
                         lane.cache_ttl,
                         search_after,
                         accept,
@@ -492,9 +551,7 @@ async def proxy(request: Request, path: str):
                 except Exception:
                     logger.warning("cache_write_failed", extra={"request_id": request_id}, exc_info=True)
 
-            # Strip hop-by-hop headers and attach the request ID
-            resp_headers = filter_hop_headers(backend_response.headers)
-            resp_headers["CMR-Request-Id"] = request_id
+            response = client_response(request, backend_response, request_id)
 
             logger.info(
                 "request_completed",
@@ -508,17 +565,13 @@ async def proxy(request: Request, path: str):
                     "cache_hit": False,
                     "cache_stored": cache_stored,
                     "status_code": backend_response.status_code,
-                    "response_bytes": len(backend_response.content),
+                    "response_bytes": len(response.body),
                     "duration_ms": round((time.monotonic() - t0) * 1000),
                     "provider": params.get("provider"),
                 },
             )
 
-            return Response(
-                content=backend_response.content,
-                status_code=backend_response.status_code,
-                headers=resp_headers,
-            )
+            return response
 
     # Lane is full — no permit available
     except LoadSheddingError as shed_error:
