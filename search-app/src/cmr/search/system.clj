@@ -21,6 +21,7 @@
    [cmr.elastic-utils.config :as es-config]
    [cmr.elastic-utils.search.es-index :as common-idx]
    [cmr.elastic-utils.search.es-index-name-cache :as elastic-search-index-names-cache]
+   [cmr.elastic-utils.search.es-paging-cursor-cache :as paging-cursor-cache]
    [cmr.metadata-db.system :as mdb-system]
    [cmr.orbits.orbits-runtime :as orbits-runtime]
    [cmr.search.data.granule-counts-cache :as granule-counts-cache]
@@ -125,6 +126,7 @@
    provider-cache/cache-key (provider-cache/create-cache)
    search/scroll-id-cache-key (search/create-scroll-id-cache)
    search/scroll-first-page-cache-key (search/create-scroll-first-page-cache)
+   paging-cursor-cache/paging-cursor-cache-key (paging-cursor-cache/create-cache)
    cmn-coll-metadata-cache/cache-key (cmn-coll-metadata-cache/create-cache)
    coll-gran-acls-caches/coll-by-concept-id-cache-key (coll-gran-acls-caches/create-coll-by-concept-id-cache-client)
    common-health/health-cache-key (common-health/create-health-cache)

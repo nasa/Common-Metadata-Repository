@@ -13,6 +13,7 @@
    [cmr.elastic-utils.connect :as es]
    [cmr.elastic-utils.es-helper :as es-helper]
    [cmr.elastic-utils.es-index-helper :as esi-helper]
+   [cmr.elastic-utils.search.es-paging-cursor-cache :as paging-cursor-cache]
    [cmr.elastic-utils.search.es-query-to-elastic :as q2e]
    [cmr.transmit.connection :as transmit-conn])
   (:import
@@ -277,13 +278,19 @@
     (:page-size query)))
 
 (defmethod send-query-to-elastic :default
-  [context query]
-  (let [elastic-query (q2e/query->elastic query)
+  [context original-query]
+  (let [elastic-query (q2e/query->elastic original-query)
+        concept-type (:concept-type original-query)
+        index-info (concept-type->index-info context concept-type original-query)
+        search-id (paging-cursor-cache/search-id
+                   original-query
+                   (:index-name index-info)
+                   elastic-query
+                   (q2e/query->sort-params original-query))
+        query (paging-cursor-cache/start-at-cursor context search-id original-query)
         {sort-params :sort
          aggregations :aggs
          highlights :highlight :as execution-params} (query->execution-params query)
-        concept-type (:concept-type query)
-        index-info (concept-type->index-info context concept-type query)
         query-map (-> elastic-query
                       (merge execution-params)
                       ;; rename search-after to search_after for ES execution
@@ -301,6 +308,7 @@
     (let [response (send-query context index-info query-map)
           shard-count (get-in response [:_shards :total] 0)]
       (add-shard-count-to-context context shard-count)
+      (paging-cursor-cache/save-cursor context search-id original-query response)
       ;; Replace the Elasticsearch field names with their query model field names within the results
       (update-in response [:hits :hits]
                  (fn [all-concepts]
