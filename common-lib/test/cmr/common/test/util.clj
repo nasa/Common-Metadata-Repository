@@ -842,6 +842,28 @@
 (deftest fast-map
   (testing "Basic fast-map test"
     (is (= [2 3 4] (util/fast-map inc [1 2 3]))))
+  (testing "Results are complete and in order for any number of values"
+    (doseq [n [0 1 63 64 65 127 128 129 4000]]
+      (is (= (map inc (range n)) (util/fast-map inc (range n))))))
+  (testing "Large numbers of values are processed in a limited number of tasks"
+    (let [tasks (atom #{})]
+      (with-redefs [pmap (fn [f batches]
+                           (mapv (fn [batch]
+                                   (swap! tasks conj batch)
+                                   (f batch))
+                                 batches))]
+        (is (= (range 4000) (util/fast-map identity (range 4000)))))
+      (is (<= (count @tasks) 64))))
+  (testing "Every value is processed when one fails, and the original exception is thrown"
+    (let [processed (atom #{})]
+      (is (thrown-with-msg?
+           clojure.lang.ExceptionInfo #"value 100"
+           (util/fast-map (fn [n]
+                            (swap! processed conj n)
+                            (when (= 100 n)
+                              (throw (ex-info "value 100" {}))))
+                          (range 1000))))
+      (is (= (set (range 1000)) @processed))))
   (testing "Fast-map exception handling"
     (is (thrown? NullPointerException
           (try

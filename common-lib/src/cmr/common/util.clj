@@ -428,22 +428,35 @@
         futures (map-n-all build-future n items)]
     (mapv deref futures)))
 
+(def ^:private fast-map-max-tasks
+  "The maximum number of tasks that fast-map splits its work into."
+  64)
+
 (defn fast-map
   "Eager version of pmap. Does error handling to throw the original error
   thrown in f. In pmap the  error thrown will be
   java.util.concurrent.ExecutionException which will mask the original
   exception. This version will throw the original exception so it can be
-  handled appropriately."
+  handled appropriately.
+
+  Large numbers of values are processed in batches, because starting a task for
+  each value can take longer than calling f."
   [f values]
   (let [errors (atom nil)
-        result (doall (pmap
-                       (fn [val]
-                         (try
-                           (f val)
-                           (catch Exception e
-                             (swap! errors conj e)
-                             nil)))
-                       values))]
+        f-with-catch (fn [val]
+                       (try
+                         (f val)
+                         (catch Exception e
+                           (swap! errors conj e)
+                           nil)))
+        num-values (count values)
+        result (if (<= num-values fast-map-max-tasks)
+                 (doall (pmap f-with-catch values))
+                 (let [batch-size (long (Math/ceil (/ num-values (double fast-map-max-tasks))))]
+                   (->> (map-n-all identity batch-size values)
+                        (pmap #(mapv f-with-catch %))
+                        (apply concat)
+                        doall)))]
     (if @errors
       (throw (first @errors))
       result)))
