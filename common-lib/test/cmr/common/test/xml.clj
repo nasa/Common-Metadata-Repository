@@ -56,7 +56,9 @@
 
 (deftest long-at-path-test
   (is (= 45 (cx/long-at-path parsed-sample-xml [:inner :alpha])))
-  (is (= nil (cx/long-at-path parsed-sample-xml [:inner :foo]))))
+  (is (= nil (cx/long-at-path parsed-sample-xml [:inner :foo])))
+  ;; XML Schema numeric types ignore whitespace around the number.
+  (is (= 45 (cx/long-at-path (cx/parse-str "<top><n> 45 </n></top>") [:n]))))
 
 (deftest double-at-path-test
   (is (= 45.0 (cx/double-at-path parsed-sample-xml [:inner :alpha])))
