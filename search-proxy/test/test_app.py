@@ -7,7 +7,7 @@ import fakeredis.aioredis
 import httpx
 import pytest
 
-from proxy.app import DEFAULT_TOGGLES, app, filter_hop_headers
+from proxy.app import DEFAULT_TOGGLES, app, filter_hop_headers, load_shed_message
 from proxy.cache import ResponseCache
 from proxy.config import LaneConfig, LanesConfig, ProxySettings
 from proxy.lanes import RequestLanes
@@ -229,10 +229,47 @@ class TestLoadShedding:
         await fake_redis.zadd("lane:heavy:active", {"blocking-req": time.time() + 300})
         resp = await client.get("/search/granules.json?include_facets=v2")
         assert resp.status_code == 429
-        assert "Retry-After" in resp.headers
-        assert "overloaded" in resp.json()["errors"][0]
+        assert resp.headers["Retry-After"] == "10"
+        assert resp.json()["errors"] == [
+            "We're experiencing a high request volume. "
+            "Please try again in 10 seconds.\n\n"
+            "Please refer to the following for guidance: "
+            "https://cmr.earthdata.nasa.gov/search/site/docs/search/api.html#request-moderation."
+        ]
 
         await fake_redis.delete("lane:heavy:active")
+
+    async def test_429_message_matches_retry_after_header(self, client):
+        fake_redis = app.state.redis
+        config = LanesConfig(
+            lanes=[
+                LaneConfig(name="express", permits=1, default=True),
+                LaneConfig(name="heavy", permits=1, retry_after=7),
+            ]
+        )
+        app.state.lanes = RequestLanes(config, fake_redis)
+
+        await fake_redis.zadd("lane:heavy:active", {"blocking-req": time.time() + 300})
+        resp = await client.get("/search/granules.json?include_facets=v2")
+        assert resp.status_code == 429
+        assert resp.headers["Retry-After"] == "7"
+        assert "Please try again in 7 seconds." in resp.json()["errors"][0]
+
+        await fake_redis.delete("lane:heavy:active")
+
+
+class TestLoadShedMessage:
+    def test_plural_seconds(self):
+        assert "Please try again in 10 seconds." in load_shed_message(10)
+
+    def test_singular_second(self):
+        assert "Please try again in 1 second." in load_shed_message(1)
+
+    def test_includes_guidance_link(self):
+        assert load_shed_message(5).endswith(
+            "Please refer to the following for guidance: "
+            "https://cmr.earthdata.nasa.gov/search/site/docs/search/api.html#request-moderation."
+        )
 
 
 # Backend errors
