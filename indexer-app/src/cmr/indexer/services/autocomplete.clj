@@ -2,10 +2,12 @@
   "Provide functions to index concept"
   (:require
    [camel-snake-kebab.core :as camel-snake-kebab]
-   [clj-time.core :refer [now]]
+   [clj-time.core :refer [now with-time-at-start-of-day]]
    [clojure.string :as string]
+   [cmr.acl.acl-fetcher :as acl-fetcher]
    [cmr.common.config :refer [defconfig]]
    [cmr.common.log :as log :refer [info error]]
+   [cmr.common.services.errors :as errors]
    [cmr.common.util :as util :refer [defn-timed]]
    [cmr.elastic-utils.config :as es-config]
    [cmr.elastic-utils.es-helper :as es-helper]
@@ -23,38 +25,40 @@
   {:type Long
    :default 24})
 
+(defn- suggestion-key
+  "Identifies a suggestion; its _id is a hash of this."
+  [{:keys [fields type]}]
+  (str (string/lower-case fields) "_" type))
+
+(defn- with-suggestion-id
+  "Adds the _id to a suggestion doc."
+  [doc]
+  (assoc doc :_id (hash (suggestion-key doc))))
+
 (defn- keywords->elastic-docs
   "Convert hierarchical keywords to colon-separated elastic docs for indexing.
   The keywords may not be hierarchical all the way to the end - some can be skipped to the last
   keyword and may be nil."
-  [index type keywords keyword-hierarchy public-collection? permitted-group-ids modified-date public-suggestions-cache]
+  [index type keywords keyword-hierarchy public-collection? permitted-group-ids]
   (when (and (map? keywords)
              (pos? (count keywords)))
     (let [k-strings (->> keyword-hierarchy
                          (map #(get keywords %))
                          (util/remove-nil-tail))
           keyword-string (string/join ":" k-strings)
-          keyword-value (last k-strings)
-          id (-> (string/lower-case keyword-string)
-                 (str "_" type)
-                 hash)
-          already-public? (contains? @public-suggestions-cache id)
-          contains-public? (or public-collection? already-public?)]
-      (when contains-public?
-        (swap! public-suggestions-cache conj id))
-        {:_id id
-         :type type
-         :value keyword-value
-         :fields keyword-string
-         :_index index
-         :contains-public-collections contains-public?
-         :permitted-group-ids permitted-group-ids
-         :modified modified-date})))
+          keyword-value (last k-strings)]
+      (with-suggestion-id
+       {:type type
+        :value keyword-value
+        :fields keyword-string
+        :_index index
+        :contains-public-collections public-collection?
+        :permitted-group-ids permitted-group-ids}))))
 
 (defn- science-keywords->elastic-docs
   "Convert hierarchical science-keywords to colon-separated elastic docs for indexing.
   Below 'term', variable may not be hierarchical - they can be skipped - and may be nil."
-  [index science-keywords public-collection? permitted-group-ids modified-date public-suggestions-cache]
+  [index science-keywords public-collection? permitted-group-ids]
   (let [keyword-hierarchy [:topic
                            :term
                            :variable-level-1
@@ -67,15 +71,13 @@
                             science-keywords
                             keyword-hierarchy
                             public-collection?
-                            permitted-group-ids
-                            modified-date
-                            public-suggestions-cache)))
+                            permitted-group-ids)))
 
 (defn- platform-keywords->elastic-docs
   "Convert hierarchical platform keywords to colon-separated elastic docs for indexing.
   Below 'category', the keywords may not be hierarchical - sub-category can be skipped - and may be
   nil."
-  [index platform-keywords public-collection? permitted-group-ids modified-date public-suggestions-cache]
+  [index platform-keywords public-collection? permitted-group-ids]
   (let [keyword-hierarchy [:basis :category :sub-category :short-name]
         type "platforms"]
     (keywords->elastic-docs index
@@ -83,13 +85,11 @@
                             platform-keywords
                             keyword-hierarchy
                             public-collection?
-                            permitted-group-ids
-                            modified-date
-                            public-suggestions-cache)))
+                            permitted-group-ids)))
 
 (defn- suggestion-doc
   "Creates elasticsearch docs from a given humanized map"
-  [index permissions key-name value-map public-suggestions-cache]
+  [index permissions key-name value-map]
   (let [values (->> value-map
                     seq
                     (remove #(string/includes? (name (key %)) "-lowercase")))
@@ -98,55 +98,39 @@
         public-collection? (if (some #(= % "guest") permissions)
                              true
                              false)
-        permitted-group-ids (->> permissions
-                                 (remove #(= "guest" %))
-                                 (string/join ",")
-                                 not-empty)
-        modified-date (str (now))]
+        permitted-group-ids (vec (remove #(= "guest" %) permissions))]
     (cond
       (seq (re-find sk-matcher))
       (science-keywords->elastic-docs index
                                       value-map
                                       public-collection?
-                                      permitted-group-ids
-                                      modified-date
-                                      public-suggestions-cache)
+                                      permitted-group-ids)
 
       (seq (re-find platform-matcher))
       (platform-keywords->elastic-docs index
                                        value-map
                                        public-collection?
-                                       permitted-group-ids
-                                       modified-date
-                                       public-suggestions-cache)
+                                       permitted-group-ids)
 
       :else
       (map (fn [value]
              (let [v (val value)
                    type (-> key-name
                             camel-snake-kebab/->snake_case_keyword
-                            (string/replace #"_humanized|:" ""))
-                   id (-> (string/lower-case v)
-                          (str "_" type)
-                          hash)
-                   already-public? (contains? @public-suggestions-cache id)
-                   contains-public? (or public-collection? already-public?)]
-               (when contains-public?
-                 (swap! public-suggestions-cache conj id))
-              {:type type
-               :_id id
-               :value v
-               :fields v
-               :_index index
-               :contains-public-collections contains-public?
-               :permitted-group-ids permitted-group-ids
-               :modified modified-date}))
+                            (string/replace #"_humanized|:" ""))]
+               (with-suggestion-id
+                {:type type
+                 :value v
+                 :fields v
+                 :_index index
+                 :contains-public-collections public-collection?
+                 :permitted-group-ids permitted-group-ids})))
            values))))
 
 (defn- get-suggestion-docs
   "Given the humanized fields from a collection, assemble an elastic doc for each
   value available for indexing into elasticsearch"
-  [index humanized-fields public-suggestions-cache]
+  [index humanized-fields]
   (let [{:keys [permissions]} humanized-fields
         fields-without-permissions (dissoc humanized-fields :id :permissions)]
     (for [humanized-field fields-without-permissions
@@ -159,7 +143,7 @@
                                 (map util/remove-nil-keys h)
                                 (map #(dissoc % :priority) h))
                 suggestion-docs (->> value-map
-                                     (map #(suggestion-doc index permissions key-name % public-suggestions-cache))
+                                     (map #(suggestion-doc index permissions key-name %))
                                      (remove nil?))]]
       suggestion-docs)))
 
@@ -178,26 +162,24 @@
   (let [{:keys [value]} suggestion]
     (anti-value? value)))
 
-(defn- parse-collection
-  "Parses collection into concepts. Returns a vector containing:
-   1. A list of successfully parsed collections
-   2. A list of concept IDs that failed to parse"
-  [context collections]
-  (let [results (map (fn [collection]
-                      (try
-                        {:success (cp/parse-concept context collection)
-                         :concept-id (:concept-id collection)}
-                        (catch Exception e
-                          (error (format 
-                                  "An error occurred while parsing collection for autocomplete with concept-id [%s]: %s"
-                                  (:concept-id collection)
-                                  (.getMessage e)))
-                          {:failed true
-                           :concept-id (:concept-id collection)})))
-                     collections)
-        parsed-collections (map :success (remove :failed results))
-        failed-concept-ids (map :concept-id (filter :failed results))]
-    [parsed-collections failed-concept-ids]))
+(defn- parse-collections
+  "Parses collections to UMM-C with their concept ids and the groups permitted to read them,
+  skipping any that fail."
+  [context acls provider-id collections]
+  (keep (fn [collection]
+          (try
+            ;; ACLs match on the concept id and on parsed fields such as AccessConstraints.
+            (let [parsed (assoc (cp/parse-concept context collection)
+                                :concept-id (:concept-id collection))]
+              ;; vec runs the lazy ACL matching inside this try.
+              (assoc parsed :permissions (vec (collection-util/acls->coll-permitted-group-ids
+                                               acls provider-id parsed))))
+            (catch Exception e
+              (error (format
+                      "An error occurred while parsing collection for autocomplete with concept-id [%s]: %s"
+                      (:concept-id collection)
+                      (.getMessage e))))))
+        collections))
 
 (defn- get-humanized-collections
   "Get the humanized fields for the passed in parsed-concept and remove the old flat platform
@@ -208,54 +190,95 @@
 (defn- collections->suggestion-docs
   "Convert collection concept metadata to UMM-C and pull facet fields
   to be indexed as autocomplete suggestion doc"
-  [context collections provider-id public-suggestions-cache]
+  [context collections provider-id]
   (let [{:keys [index-names]} (idx-set/get-concept-type-index-names context)
         index (get-in index-names [:autocomplete :autocomplete])
-        humanized-fields-fn (partial get-humanized-collections context)
-        existing-collections (remove :deleted collections)
-        [parsed-concepts failed-concept-ids] (parse-collection context existing-collections)
-        valid-collections (remove #(contains? (set failed-concept-ids) (:concept-id %)) existing-collections)
-        collection-permissions (map (fn [collection]
-                                      (let [permissions (collection-util/get-coll-permitted-group-ids context provider-id collection)]
-                                        {:id (:concept-id collection)
-                                         :permissions permissions}))
-                                    valid-collections)
-        humanized-fields (map humanized-fields-fn parsed-concepts)
-        humanized-fields-with-permissions (map merge collection-permissions humanized-fields)]
-    (->> humanized-fields-with-permissions
-         (map #(get-suggestion-docs index % public-suggestions-cache))
+        ;; Fetched once, outside the per-collection error handling, so that a failure is retried.
+        acls (acl-fetcher/get-acls context [:catalog-item])]
+    (->> (parse-collections context acls provider-id (remove :deleted collections))
+         (map (fn [{:keys [concept-id permissions] :as collection}]
+                (assoc (get-humanized-collections context collection)
+                       :id concept-id
+                       :permissions permissions)))
+         (map #(get-suggestion-docs index %))
          flatten
          (remove anti-value-suggestion?))))
 
+(defn- merge-suggestion
+  "Merges two copies of the same suggestion."
+  [a b]
+  (-> a
+      (update :contains-public-collections #(or % (:contains-public-collections b)))
+      (update :permitted-group-ids #(vec (distinct (concat % (:permitted-group-ids b)))))))
+
+(defn- merge-suggestions
+  "Merges suggestion docs into a map of suggestion key to suggestion."
+  [suggestions docs]
+  (reduce (fn [m doc]
+            (update m (suggestion-key doc) #(if % (merge-suggestion % doc) doc)))
+          suggestions
+          docs))
+
+(def ^:private max-pending-suggestions
+  "Pending suggestions are written to elastic once a provider has more than this many."
+  1000)
+
+(defn- run-time-or-today
+  "The run-time, or the start of today for messages queued without one, so they share a daily run."
+  [run-time]
+  (or run-time (str (with-time-at-start-of-day (now)))))
+
 (declare reindex-autocomplete-suggestions-for-provider)
-(declare context provider-id)
+(declare context provider-id run-time)
 (defn-timed reindex-autocomplete-suggestions-for-provider
-  "Reindex autocomplete suggestion for a given provider"
-  [context provider-id]
+  "Reindex autocomplete suggestions for a given provider, stamped with the run-time shared by every
+  provider in the run. Throws if any could not be saved, so the provider event is retried."
+  [context provider-id run-time]
   (info "Reindexing autocomplete suggestions for provider" provider-id)
-  (let [public-suggestions-cache (atom #{})
+  (let [run-time (run-time-or-today run-time)
+        save (fn [suggestions]
+               (es/bulk-merge-autocomplete-suggestions
+                context
+                (map #(assoc % :modified run-time) (vals suggestions))))
         latest-collection-batches (meta-db/find-in-batches
                                    context
                                    :collection
                                    (service/determine-reindex-batch-size provider-id)
-                                   {:provider-id provider-id :latest true})]
-    (reduce (fn [num-indexed coll-batch]
-              (let [batch (collections->suggestion-docs context coll-batch provider-id public-suggestions-cache)]
-                (es/bulk-index-autocomplete-suggestions context batch)
-                (+ num-indexed (count coll-batch))))
-            0
-            latest-collection-batches)))
+                                   {:provider-id provider-id :latest true})
+        [num-indexed num-failed suggestions]
+        (reduce
+         (fn [[num-indexed num-failed suggestions] coll-batch]
+           (let [suggestions (merge-suggestions
+                              suggestions
+                              (collections->suggestion-docs context coll-batch provider-id))
+                 num-indexed (+ num-indexed (count coll-batch))]
+             (if (> (count suggestions) max-pending-suggestions)
+               [num-indexed (+ num-failed (save suggestions)) {}]
+               [num-indexed num-failed suggestions])))
+         [0 0 {}]
+         latest-collection-batches)
+        num-failed (+ num-failed (save suggestions))]
+    ;; Thrown last: the retry is hours later, and the rest of the provider shouldn't wait for it.
+    (when (pos? num-failed)
+      (errors/internal-error!
+       (format "Failed to merge %d autocomplete suggestions for provider [%s]"
+               num-failed provider-id)))
+    num-indexed))
 
 (defn prune-stale-autocomplete-suggestions
-  "Delete any autocomplete suggestions that were modified outside the retention period."
-  [context]
-  (info (format "Pruning autocomplete suggestions older than %d hours."
-                (autocomplete-suggestion-age-limit)))
+  "Delete any autocomplete suggestions that were modified outside the retention period, counted
+  back from the run-time."
+  [context run-time]
   (let [{:keys [index-names]} (idx-set/get-concept-type-index-names context)
         index (get-in index-names [:autocomplete :autocomplete])
         concept-mapping-types (idx-set/get-concept-mapping-types context)
         mapping-type (concept-mapping-types :collection)
-        document-age (format "now-%dh/h" (autocomplete-suggestion-age-limit))]
+        ;; Rounding down to the day stops the next run's prune from deleting suggestions
+        ;; stamped with the start-of-day fallback.
+        document-age (format "%s||-%dh/d"
+                             (run-time-or-today run-time)
+                             (autocomplete-suggestion-age-limit))]
+    (info (format "Pruning autocomplete suggestions modified before %s." document-age))
     (es-helper/delete-by-query
      (indexer-util/context->conn context es-config/elastic-name)
      index
