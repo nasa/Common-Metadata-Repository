@@ -274,6 +274,21 @@ async def health(request: Request):
     return JSONResponse(status_code=status_code, content=content)
 
 
+REQUEST_MODERATION_DOCS_URL = (
+    "https://cmr.earthdata.nasa.gov/search/site/docs/search/api.html#request-moderation"
+)
+
+
+def load_shed_message(retry_after: int) -> str:
+    """Message returned with a 429. The wait time matches the Retry-After header."""
+    unit = "second" if retry_after == 1 else "seconds"
+    return (
+        f"We're experiencing a high request volume. "
+        f"Please try again in {retry_after} {unit}.\n\n"
+        f"Please refer to the following for guidance: {REQUEST_MODERATION_DOCS_URL}."
+    )
+
+
 def _extract_request_id(request: Request) -> str:
     """Extract or generate a request ID."""
     return (
@@ -536,12 +551,7 @@ async def proxy(request: Request, path: str):
         )
         return JSONResponse(
             status_code=429,
-            content={
-                "errors": [
-                    f"Service temporarily overloaded for "
-                    f"{shed_error.lane_name}-tier queries"
-                ]
-            },
+            content={"errors": [load_shed_message(shed_error.retry_after)]},
             headers={
                 "Retry-After": str(shed_error.retry_after),
                 "CMR-Request-Id": request_id,
