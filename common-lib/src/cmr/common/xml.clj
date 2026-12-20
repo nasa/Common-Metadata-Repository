@@ -81,10 +81,25 @@
                   child))
               children))))))
 
+(defn- first-at-path
+  "Calls f with each element at the given path, in document order, until f returns a non-nil value
+  and returns that value. Elements after that one are not visited."
+  [f element path]
+  (if (seq path)
+    (let [tag (first path)
+          rest-of-path (rest path)]
+      (reduce (fn [_ child]
+                (when (= tag (:tag child))
+                  (when-some [result (first-at-path f child rest-of-path)]
+                    (reduced result))))
+              nil
+              (:content element)))
+    (f element)))
+
 (defn element-at-path
   "Returns a single element from within an XML structure at the given path."
   [xml-struct path]
-  (first (elements-at-path xml-struct path)))
+  (first-at-path identity xml-struct path))
 
 (defn contents-at-path
   "Pulls the contents from the elements found at the given path."
@@ -94,7 +109,7 @@
 (defn content-at-path
   "Extracts the content from the first element at the given path."
   [xml-struct path]
-  (first (contents-at-path xml-struct path)))
+  (:content (element-at-path xml-struct path)))
 
 (defn attrs-at-path
   "This is a helper that will pull the XML attributes from the xml-struct at the given path."
@@ -110,7 +125,11 @@
 (defn string-at-path
   "Extracts a string from the given path in the XML structure."
   ^String [xml-struct path]
-  (first (strings-at-path xml-struct path)))
+  (first-at-path (fn [element]
+                   (when-let [content (seq (:content element))]
+                     (str (first content))))
+                 xml-struct
+                 path))
 
 (defn long-at-path
   "Extracts a long number from the given path in the XML structure."
@@ -151,7 +170,7 @@
 (defn datetime-at-path
   "Extracts a datetime from the given path in the XML structure."
   [xml-struct path]
-  (first (datetimes-at-path xml-struct path)))
+  (some-> (string-at-path xml-struct path) p/parse-datetime))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; XML Schema Validation
