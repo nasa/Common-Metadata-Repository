@@ -1,9 +1,13 @@
 (ns cmr.common.test.xml
   (:require
    [clj-time.core :as t]
+   [clojure.data.xml :as xml]
    [clojure.string :as string]
-   [clojure.test :refer [are deftest is]]
-   [cmr.common.xml :as cx]))
+   [clojure.test :refer [are deftest is testing]]
+   [cmr.common.xml :as cx])
+  (:import
+   (java.io File)
+   (javax.xml.stream XMLStreamException)))
 
 (deftest remove-xml-processing-instructions-test
   ;; expected contains some things that should be left alone
@@ -31,6 +35,45 @@
 
 (def parsed-sample-xml
   (cx/parse-str sample-xml))
+
+(deftest parse-str-test
+  (testing "returns the same tree as clojure.data.xml"
+    (are [xml-str] (= (xml/parse-str xml-str :support-dtd false) (cx/parse-str xml-str))
+      sample-xml
+      "<a/>"
+      "<a> </a>"
+      "<a>1<!-- comment -->2<?target data?>3</a>"
+      "<a>1<![CDATA[<2>]]>&amp;&#65;</a>"
+      "<p:a xmlns:p=\"urn:p\" p:b=\"1\" c=\"&lt;\"><p:d/></p:a>"
+      "<?xml version=\"1.0\"?><!-- before --><a>text</a><!-- after -->"))
+  (testing "content is a sequence that is added to at the front"
+    (is (= ["new" "text"] (conj (:content (cx/parse-str "<a>text</a>")) "new"))))
+  (testing "external DTDs are not loaded"
+    (is (= ["text"]
+           (:content (cx/parse-str "<!DOCTYPE a SYSTEM \"file:///missing.dtd\"><a>text</a>")))))
+  (testing "entities are not expanded"
+    (are [entity]
+         (not (string/includes?
+               (try
+                 (pr-str (cx/parse-str (format "<!DOCTYPE a [<!ENTITY x %s>]><a>&x;</a>" entity)))
+                 (catch XMLStreamException _ ""))
+               "secret"))
+      "\"secret\""
+      (format "SYSTEM \"%s\"" (.toURI (doto (File/createTempFile "xxe" ".txt")
+                                        (.deleteOnExit)
+                                        (spit "secret"))))))
+  (testing "malformed XML throws immediately"
+    (are [xml-str] (thrown? XMLStreamException (cx/parse-str xml-str))
+      ""
+      "<a>"
+      "<a><b></a>"
+      "<a/><b/>"))
+  (testing "deeply nested documents do not overflow the stack"
+    (is (= :a (:tag (cx/parse-str (str (string/join (repeat 10000 "<a>"))
+                                       (string/join (repeat 10000 "</a>"))))))))
+  (testing "can be used from many threads"
+    (is (every? #(= parsed-sample-xml %)
+                (pmap (fn [_] (cx/parse-str sample-xml)) (range 200))))))
 
 (deftest element-at-path-test
   (are [xml path] (= (when xml (cx/parse-str xml))
