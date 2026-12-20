@@ -3,6 +3,7 @@
   (:require
    [cheshire.core :as json]
    [clojure.set :as set]
+   [clojure.string :as string]
    [cmr.common.concepts :as concepts]
    [cmr.common.lifecycle :as lifecycle]
    [cmr.common.log :refer [debug info warnf]]
@@ -18,7 +19,8 @@
   (:import
    clojure.lang.ExceptionInfo
    java.net.UnknownHostException
-   (cmr.common.services.search.query_model MatchNoneCondition)))
+   (cmr.common.services.search.query_model ConditionGroup MatchAllCondition MatchNoneCondition
+                                           StringCondition StringsCondition)))
 
 (def empty-es-results
   "An empty result returned by Elasticsearch when no match is found."
@@ -271,6 +273,136 @@
     (let [shard-counts-atom (:shard-counts metadata)]
       (swap! shard-counts-atom conj shard-count))))
 
+;; Searching for the granules of one collection
+;;
+;; Granules are sorted by provider, start date and concept id by default. Elasticsearch can stop as
+;; soon as it has a page of results if the first sort key is an indexed number or date and it doesn't
+;; have to count the matches. Within one collection the provider is always the same, so it is left out
+;; of the sort, and the count is a separate query that Elasticsearch can cache between pages.
+
+(defn- collection-condition-ids
+  "Returns the set of collection concept ids if the condition is only a search for them."
+  [condition]
+  (when (and (= :collection-concept-id (:field condition))
+             (:case-sensitive? condition))
+    (condp instance? condition
+      StringCondition (when-not (:pattern? condition) #{(:value condition)})
+      StringsCondition (set (:values condition))
+      nil)))
+
+(defn- restricted-to-collection?
+  "Returns true if the condition can only match granules in the collection."
+  [collection-id condition]
+  (if (instance? ConditionGroup condition)
+    (let [{:keys [operation conditions]} condition]
+      (boolean (if (= :and operation)
+                 (some #(restricted-to-collection? collection-id %) conditions)
+                 (and (seq conditions)
+                      (every? #(restricted-to-collection? collection-id %) conditions)))))
+    (= #{collection-id} (collection-condition-ids condition))))
+
+(defn- matches-whole-collection?
+  "Returns true if the condition matches every granule in the collection."
+  [collection-id condition]
+  (cond
+    (instance? MatchAllCondition condition) true
+    (instance? ConditionGroup condition)
+    (let [{:keys [operation conditions]} condition]
+      (boolean (if (= :and operation)
+                 (every? #(matches-whole-collection? collection-id %) conditions)
+                 (some #(matches-whole-collection? collection-id %) conditions))))
+    :else (contains? (collection-condition-ids condition) collection-id)))
+
+(defn- unfiltered-collection-id
+  "Returns the concept id of the collection if the condition matches exactly the granules in one
+  collection. ACLs repeat the collection in the condition, so it may be more than a single search for
+  the collection."
+  [condition]
+  (let [collection-id (->> (tree-seq #(instance? ConditionGroup %) :conditions condition)
+                           (some #(first (collection-condition-ids %))))]
+    (when (and collection-id
+               (restricted-to-collection? collection-id condition)
+               (matches-whole-collection? collection-id condition))
+      collection-id)))
+
+(defn- default-sort?
+  "Returns true if the results of the query are sorted the default way for its concept type."
+  [query]
+  (= (q2e/query->sort-params query)
+     (q2e/query->sort-params (assoc query :sort-keys nil))))
+
+(defn- single-collection-search
+  "Returns the :collection-id, the :provider value that its granules have in the sort, and
+  the :search-after value without the provider if the query is for a page of all the granules in one
+  collection in the default order. Returns nil for any other query."
+  [query]
+  (let [{:keys [concept-type condition page-size aggregations highlights scroll scroll-id
+                search-after]} query]
+    (when (and (= :granule concept-type)
+               (number? page-size)
+               (pos? page-size)
+               (not (or (seq aggregations) highlights scroll scroll-id))
+               (default-sort? query))
+      (when-let [collection-id (unfiltered-collection-id condition)]
+        (let [provider (string/lower-case (:provider-id (concepts/parse-concept-id collection-id)))]
+          (when (or (nil? search-after)
+                    (and (= (count (q2e/query->sort-params query)) (count search-after))
+                         (= provider (first search-after))))
+            {:collection-id collection-id
+             :provider provider
+             :search-after (seq (rest search-after))}))))))
+
+(defn- undated?
+  "Returns true if the start date in a search after value is the one that Elasticsearch returns for
+  granules without a start date."
+  [start-date]
+  (or (nil? start-date) (= Long/MAX_VALUE start-date)))
+
+(defn- search-page-after
+  "Returns the response for the page of granules after the search-after value. Granules without a start
+  date are last. Elasticsearch can't skip any granules that are after the page while those could still
+  be part of it, so first search as if they were at the start, where the search-after value excludes
+  them. That finds the same granules unless there aren't enough dated granules left to fill the page."
+  [context index-info page-query]
+  (let [[start-date-sort & other-sorts] (:sort page-query)
+        dated-sort (cons (util/map-values #(assoc % :missing "_first") start-date-sort) other-sorts)
+        response (when-not (undated? (first (:search_after page-query)))
+                   (send-query context index-info (assoc page-query :sort dated-sort)))]
+    (if (and response
+             (= (:size page-query) (count (get-in response [:hits :hits]))))
+      response
+      (send-query context index-info page-query))))
+
+(defn- send-single-collection-query
+  "Returns the response for a page of all the granules in one collection. It is the same as the response
+  to the original query."
+  [context index-info query-map {:keys [collection-id provider search-after]}]
+  (let [collection-query (q2e/query->elastic
+                          (qm/query {:concept-type :granule
+                                     :condition (qm/string-condition
+                                                 :collection-concept-id collection-id true false)}))
+        page-query (-> query-map
+                       (merge collection-query)
+                       (update :sort rest)
+                       (assoc :track_total_hits false))
+        count-query (merge collection-query
+                           {:size 0
+                            :timeout (:timeout query-map)})
+        [page-response count-response]
+        (util/fast-map #(%)
+                       [#(if search-after
+                           (search-page-after context
+                                              index-info
+                                              (assoc page-query :search_after search-after))
+                           (send-query context index-info page-query))
+                        #(send-query context index-info count-query)])]
+    (-> page-response
+        (assoc-in [:hits :total] (get-in count-response [:hits :total]))
+        (assoc :timed_out (boolean (some :timed_out [page-response count-response])))
+        (update-in [:hits :hits]
+                   (fn [hits]
+                     (map #(update % :sort (partial into [provider])) hits))))))
+
 (defmulti send-query-to-elastic
   "Created to trace only the sending of the query off to elastic search."
   (fn [_context query]
@@ -298,7 +430,9 @@
       (debug "Using scroll-id" scroll-id))
     (when-let [search-after (:search_after query-map)]
       (debug "Using search-after" (pr-str search-after)))
-    (let [response (send-query context index-info query-map)
+    (let [response (if-let [collection-search (single-collection-search query)]
+                     (send-single-collection-query context index-info query-map collection-search)
+                     (send-query context index-info query-map))
           shard-count (get-in response [:_shards :total] 0)]
       (add-shard-count-to-context context shard-count)
       ;; Replace the Elasticsearch field names with their query model field names within the results
