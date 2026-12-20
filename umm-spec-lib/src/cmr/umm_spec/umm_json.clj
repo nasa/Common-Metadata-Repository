@@ -14,15 +14,18 @@
 ;; UMM To JSON
 
 (defn to-jsonable
+  "Converts UMM records to plain maps containing only the values that should be written to JSON."
   [x]
   (cond
-    (map? x) (into {}
-                   (for [[k v] x
-                         ;; Skip over namespaced keywords. We add extra metadata into a collection
-                         ;; for things like humanizers and parsed additional attribute values.
-                         :when (not (namespace k))
-                         :when (some? v)]
-                     [(to-jsonable k) (to-jsonable v)]))
+    (map? x) (persistent!
+              (reduce-kv (fn [result k v]
+                           ;; Skip over namespaced keywords. We add extra metadata into a collection
+                           ;; for things like humanizers and parsed additional attribute values.
+                           (if (or (nil? v) (namespace k))
+                             result
+                             (assoc! result k (to-jsonable v))))
+                         (transient {})
+                         x))
     (sequential? x) (mapv to-jsonable x)
     :else x))
 
