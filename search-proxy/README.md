@@ -27,8 +27,10 @@ Every request is classified into one of three lanes based on query complexity:
 HTTP 429 Too Many Requests
 Retry-After: 10
 
-{"errors": ["Service temporarily overloaded for heavy-tier queries"]}
+{"errors": ["We're experiencing a high request volume. Please try again in 10 seconds.\n\nPlease refer to the following for guidance: https://cmr.earthdata.nasa.gov/search/site/docs/search/api.html#request-moderation."]}
 ```
+
+The wait time in the message always matches the lane's `Retry-After` value.
 
 ## Configuration
 
