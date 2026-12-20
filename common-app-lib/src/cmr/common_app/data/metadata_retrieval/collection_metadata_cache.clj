@@ -9,6 +9,7 @@
                  * native-format - A key or map of format and version identifying the native format
                  * various format keys each mapped to compressed metadata."
   (:require
+   [clojure.string :as string]
    [cmr.common-app.data.metadata-retrieval.revision-format-map :as crfm]
    [cmr.elastic-utils.search.query-execution :as qe]
    [cmr.common.services.search.query-model :as q]
@@ -83,12 +84,22 @@
     (mapv #(vector (:concept-id %) (:revision-id %))
           (:items (qe/execute-query context query)))))
 
+(defn- json-concept?
+  "Returns true if the metadata of the concept is JSON."
+  [concept]
+  (some-> (:format concept) (string/includes? "json")))
+
 (defn concepts-without-xml-processing-inst
-  "Removes XML processing instructions from a list of concepts."
+  "Removes XML processing instructions from a list of concepts. Concepts with JSON metadata are
+  returned unchanged."
   [concepts]
-  (u/fast-map
-   #(update % :metadata cx/remove-xml-processing-instructions)
-   concepts))
+  (if (every? json-concept? concepts)
+    concepts
+    (u/fast-map
+     #(if (json-concept? %)
+        %
+        (update % :metadata cx/remove-xml-processing-instructions))
+     concepts)))
 
 (defconfig update-collection-metadata-cache-interval
   "The number of seconds between refreshes of the collection metadata cache"
