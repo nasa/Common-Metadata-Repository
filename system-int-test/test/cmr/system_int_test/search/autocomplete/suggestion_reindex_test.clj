@@ -124,7 +124,6 @@
                                                     :concept-type :collection
                                                     :format-key :echo10})
         coll4 (fu/make-coll 1 "PROV1" (fu/science-keywords sk1 sk2 sk3 sk4 sk5 sk6 sk7 sk8 sk9 sk11))
-        ;; PROV2 gets one instrument so it doesn't race PROV1 to write the shared lVIs suggestion
         coll5 (d/ingest-umm-spec-collection
                "PROV2"
                (data-umm-spec/collection
