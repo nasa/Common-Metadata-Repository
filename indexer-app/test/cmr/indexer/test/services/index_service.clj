@@ -10,7 +10,8 @@
    [cmr.indexer.data.index-set :as idx-set]
    [cmr.indexer.indexer-util :as indexer-util]
    [cmr.indexer.services.index-service :as index-svc]
-   [cmr.indexer.services.index-set-service :as idx-set-svc]))
+   [cmr.indexer.services.index-set-service :as idx-set-svc]
+   [cmr.transmit.metadata-db :as meta-db]))
 
 (deftest index-concept-invalid-input-test
   (testing "invalid input"
@@ -33,6 +34,38 @@
 
       "Testing a provider that has large sized collections."
       (index-svc/collection-large-file-providers-reindex-batch-size) "GHRSSTCWIC")))
+
+(deftest prepare-batch-adds-associations-test
+  (let [association {:concept-type :generic-association :concept-id "GA1-CMR"}]
+    (are3 [concept-id]
+      (is (= [{:concept-id concept-id :generic-associations [association]}]
+             (with-redefs [meta-db/find-associations (constantly [association])
+                           es/prepare-batch (fn [_context batch _options] (doall batch))]
+               (index-svc/prepare-batch {} [{:concept-id concept-id}] {}))))
+
+      "collection" "C1-PROV1"
+      "variable" "V1-PROV1"
+      "service" "S1-PROV1"
+      "tool" "TL1-PROV1")))
+
+(deftest prepare-batch-empty-batch-test
+  (is (= [] (index-svc/prepare-batch {} [] {}))))
+
+(deftest prepare-batch-association-lookup-failure-test
+  (let [association {:concept-type :generic-association :concept-id "GA1-CMR"}
+        prepare-batch (fn [failures]
+                        (let [remaining (atom failures)]
+                          (with-redefs [index-svc/association-lookup-retry-waits [1 1]
+                                        meta-db/find-associations (fn [& _]
+                                                                    (when-not (neg? (swap! remaining dec))
+                                                                      (throw (Exception. "Lookup failed")))
+                                                                    [association])
+                                        es/prepare-batch (fn [_context batch _options] (doall batch))]
+                            (index-svc/prepare-batch {} [{:concept-id "S1-PROV1"}] {}))))]
+    (testing "failed lookups are retried"
+      (is (= [{:concept-id "S1-PROV1" :generic-associations [association]}] (prepare-batch 2))))
+    (testing "the batch fails instead of being indexed without associations"
+      (is (thrown-with-msg? Exception #"Lookup failed" (prepare-batch 3))))))
 
 (deftest index-log-size-test
   (testing "Make sure that any new time to visibility index log is not larger then the original"

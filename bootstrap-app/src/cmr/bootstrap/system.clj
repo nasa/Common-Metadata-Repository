@@ -31,6 +31,7 @@
    [cmr.elastic-utils.search.es-index :as search-index]
    [cmr.elastic-utils.search.es-index-name-cache :as elastic-search-index-names-cache]
    [cmr.indexer.data.concepts.granule :as g]
+   [cmr.indexer.data.elasticsearch :as es]
    [cmr.indexer.system :as idx-system]
    [cmr.message-queue.queue.queue-broker :as queue-broker]
    [cmr.metadata-db.config :as mdb-config]
@@ -163,8 +164,8 @@
                     (assoc-in [:caches g/parent-collection-cache-key]
                               (mem-cache/create-in-memory-cache :lru {} {:threshold 2000}))
                     ;; Specify an Elasticsearch http retry handler
-                    (assoc-in [:gran-elastic :config :retry-handler] bi/elastic-retry-handler)
-                    (assoc-in [:elastic :config :retry-handler] bi/elastic-retry-handler))
+                    (assoc-in [:gran-elastic :config :retry-handler] es/elastic-retry-handler)
+                    (assoc-in [:elastic :config :retry-handler] es/elastic-retry-handler))
         queue-broker (queue-broker/create-queue-broker (bootstrap-config/queue-config))
         sys {:instance-name (common-sys/instance-name "bootstrap")
              :log (log/create-logger-with-log-level (log-level))

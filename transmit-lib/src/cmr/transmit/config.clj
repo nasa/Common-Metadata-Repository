@@ -85,7 +85,7 @@
                "application is deployed in an environment where it is accessed through a VIP.")
          {:default ~(get defaults :relative-root-url "")}))))
 
-(declare access-control bootstrap indexer ingest kms ordering metadata-db search
+(declare access-control bootstrap indexer ingest kms ordering metadata-db reindexer search
          urs virtual-product)
 (def-app-conn-config access-control {:port 3011})
 (def-app-conn-config bootstrap {:port 3006})
@@ -94,6 +94,7 @@
 (def-app-conn-config kms {:port 2999, :relative-root-url "/kms"})
 (def-app-conn-config ordering {:port 2999, :relative-root-url "/ordering/api"})
 (def-app-conn-config metadata-db {:port 3001})
+(def-app-conn-config reindexer {:port 3007})
 ;; CMR open search is 3010
 (def-app-conn-config search {:port 3003})
 (def-app-conn-config urs {:port 3008})
@@ -250,6 +251,7 @@
          search-protocol search-host search-port search-relative-root-url
          indexer-protocol indexer-host indexer-port indexer-relative-root-url
          bootstrap-protocol bootstrap-host bootstrap-port bootstrap-relative-root-url
+         reindexer-port reindexer-relative-root-url
          virtual-product-protocol virtual-product-host virtual-product-port virtual-product-relative-root-url
          kms-protocol kms-host kms-port kms-relative-root-url
          ordering-protocol ordering-host ordering-port ordering-relative-root-url

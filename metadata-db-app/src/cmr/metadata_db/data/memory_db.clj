@@ -490,6 +490,11 @@
                             @(:concepts-atom db))]
     (keep (partial get concept-map) concept-ids)))
 
+(defn get-latest-concept-id-revision-id-tuples
+  [db concept-type provider concept-ids]
+  (map (juxt :concept-id :revision-id)
+       (get-latest-concepts db concept-type provider concept-ids)))
+
 (defn get-transactions-for-concept
   [db provider con-id]
   (keep (fn [{:keys [concept-id revision-id transaction-id]}]
@@ -630,6 +635,7 @@
    :get-concept get-concept
    :get-concepts get-concepts
    :get-latest-concepts get-latest-concepts
+   :get-latest-concept-id-revision-id-tuples get-latest-concept-id-revision-id-tuples
    :get-transactions-for-concept get-transactions-for-concept
    :save-concept save-concept
    :force-delete force-delete

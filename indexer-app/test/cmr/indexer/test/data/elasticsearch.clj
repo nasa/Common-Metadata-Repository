@@ -1,6 +1,7 @@
 (ns cmr.indexer.test.data.elasticsearch
   (:require
    [clojure.test :refer [deftest is testing]]
+   [cmr.elastic-utils.es-helper :as es-helper]
    [cmr.elastic-utils.es-index-helper :as esi-helper]
    [cmr.elastic-utils.index-util :as esi]
    [cmr.indexer.data.elasticsearch :as es]
@@ -71,34 +72,34 @@
     ;; merge into the set of indexes all the configured generic documents
     (index-set-gen/generic-mappings-generator))})
 
-(def valid-item-resp
-  "Response for an item that is successfullly indexed during bulk indexing."
-  {:index {:_index "1_collections_v2"
-           :_type "collection"
-           :_id "C1216143440-NSIDC_TS1"
-           :status 201}})
+(deftest prepare-batch-on-error-test
+  (testing "a concept that can't be converted is skipped and passed to on-error"
+    (let [failed (atom [])
+          concept {:concept-id "G1-PROV1" :revision-id 1}]
+      (with-redefs [i/get-concept-index-names (fn [& _] (throw (Exception. "No index")))]
+        (is (empty? (es/prepare-batch {} [concept] {:on-error #(swap! failed conj (:concept-id %))}))))
+      (is (= ["G1-PROV1"] @failed)))))
 
-(def invalid-item-resp
-  "Response for an item that fails indexing during bulk indexing."
-  {:index {:_index "1_collections_v2"
-           :_type "collection"
-           :_id "C1216143440-NSIDC_TS1"
-           :status 400
-           :error "StrictDynamicMappingException[mapping set to strict, dynamic introduction of [] within [attributes] is not allowed]"}})
-
-(defn- some-failed-bulk-index-response
-  "Returns a response mimicking the elastich bulk response with a failing item."
-  [num-items]
-  (when (> num-items 1)
-    (concat [invalid-item-resp] (take (dec num-items) (repeatedly valid-item-resp)))))
-
-(deftest bulk-index-continues-on-error-test
-  (testing "400 in response doesn't throw exception"
-    ;; Just call handle-bulk-index-reponse to demonstrate it doesn't throw exception
-    (let [fake-resp (some-failed-bulk-index-response 1000)]
-      (try
-        (is (= nil (#'es/handle-bulk-index-response fake-resp)))
-        (catch Exception e (is (= nil e) (.getMessage e)))))))
+(deftest bulk-index-documents-test
+  (let [docs [{:_id "G1-PROV1" :_index "1_small_collections"}
+              {:_id "G2-PROV1" :_index "1_small_collections"}
+              {:_id "G3-PROV1" :_index "1_small_collections" :deleted true}]
+        bulk-index (fn [response]
+                     (with-redefs [indexer-util/context->conn (constantly nil)
+                                   es-helper/bulk (constantly response)]
+                       (es/bulk-index-documents {} docs "gran-elastic")))]
+    (testing "returns the documents that failed, except conflicts and missing deletes"
+      (is (= [{:_id "G1-PROV1" :status 400 :error "mapping"}]
+             (bulk-index {:items [{:index {:_id "G1-PROV1" :status 400 :error "mapping"}}
+                                  {:index {:_id "G2-PROV1" :status 409 :error "conflict"}}
+                                  {:delete {:_id "G3-PROV1" :status 404}}]}))))
+    (testing "returns indexed documents that weren't found, which means their index is missing"
+      (is (= [{:_id "G1-PROV1" :status 404 :error "no such index"}]
+             (bulk-index {:items [{:index {:_id "G1-PROV1" :status 404 :error "no such index"}}]}))))
+    (testing "returns every document when the whole request fails"
+      (is (= (for [id ["G1-PROV1" "G2-PROV1" "G3-PROV1"]]
+               {:_id id :status 429 :error "rejected"})
+             (bulk-index {:status 429 :error "rejected"}))))))
 
 (deftest delete-granule-index-test
   (with-redefs [indexer-util/context->conn (constantly :connection)]

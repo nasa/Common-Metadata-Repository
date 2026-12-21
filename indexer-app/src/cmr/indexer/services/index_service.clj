@@ -81,7 +81,7 @@
 (defmulti prepare-batch
   "Returns the batch of concepts into elastic docs for bulk indexing."
   (fn [_context batch _options]
-    (cs/concept-id->type (:concept-id (first batch)))))
+    (some-> (first batch) :concept-id cs/concept-id->type)))
 
 (defmethod prepare-batch :default
   [context batch options]
@@ -103,33 +103,50 @@
         new-key-map (into {} (map #(create-association-map-keys %) (keys grouped-assocs)))]
     (set/rename-keys grouped-assocs new-key-map)))
 
+(def association-lookup-retry-waits
+  "Milliseconds to wait before each retry of a failed association lookup during bulk indexing."
+  [1000 5000 10000])
+
+(defn- get-associations-with-retries
+  "Gets the associations of the concept, retrying failures. Throws when the last retry fails, because
+  indexing the concept without its associations would remove them from its elastic doc."
+  [context concept]
+  (loop [[wait & waits] association-lookup-retry-waits]
+    (let [associations (try
+                         (get-associations context concept)
+                         (catch Exception e
+                           (when-not wait
+                             (throw e))
+                           (warn (format "Retrying association lookup for %s in %d ms: %s"
+                                         (:concept-id concept) wait (.getMessage e)))
+                           ::failed))]
+      (if (= ::failed associations)
+        (do
+          (Thread/sleep wait)
+          (recur waits))
+        associations))))
+
+(defn- prepare-batch-with-associations
+  "Prepares a batch of concepts whose elastic docs and versions include their associations."
+  [context batch options]
+  (let [batch (map #(merge % (get-associations-with-retries context %)) batch)]
+    (es/prepare-batch context (filter-expired-concepts batch) options)))
 
 (defmethod prepare-batch :collection
   [context batch options]
-  ;; Get the associations as well.
-  (let [batch (map (fn [concept]
-                     (let [associations (get-associations context concept)]
-                       (merge concept associations)))
-                   batch)]
-    (es/prepare-batch context (filter-expired-concepts batch) options)))
+  (prepare-batch-with-associations context batch options))
 
 (defmethod prepare-batch :variable
   [context batch options]
-  ;; Get the variable associations as well.
-  (let [batch (map (fn [concept]
-                     (let [variable-associations (meta-db/get-associations-for-variable
-                                                  context concept)]
-                       (assoc concept :variable-associations variable-associations)))
-                   batch)]
-    (es/prepare-batch context (filter-expired-concepts batch) options)))
+  (prepare-batch-with-associations context batch options))
 
 (defmethod prepare-batch :service
   [context batch options]
-  (es/prepare-batch context (filter-expired-concepts batch) options))
+  (prepare-batch-with-associations context batch options))
 
 (defmethod prepare-batch :tool
   [context batch options]
-  (es/prepare-batch context (filter-expired-concepts batch) options))
+  (prepare-batch-with-associations context batch options))
 
 (defmethod prepare-batch :subscription
   [context batch options]

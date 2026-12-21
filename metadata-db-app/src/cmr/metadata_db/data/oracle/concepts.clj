@@ -687,6 +687,7 @@
    :get-concept get-concept
    :get-concepts get-concepts
    :get-latest-concepts get-latest-concepts
+   :get-latest-concept-id-revision-id-tuples get-latest-concept-id-revision-id-tuples
    :get-transactions-for-concept get-transactions-for-concept
    :save-concept save-concept
    :force-delete force-delete
