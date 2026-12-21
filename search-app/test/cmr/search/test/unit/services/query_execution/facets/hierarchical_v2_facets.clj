@@ -242,6 +242,39 @@
                        "temporal_facet[0][day]" "15"}
       [:year :month :day])))
 
+(defn- titles-and-counts
+  "Returns each child filter node of a v2 facet as [title count & children]."
+  [facet]
+  (mapv #(into [(:title %) (:count %)] (titles-and-counts %)) (:children facet)))
+
+(defn- date-buckets
+  "Returns elastic date histogram buckets for the given [date doc-count] pairs."
+  [& date-counts]
+  {:buckets (for [[date doc-count] (partition 2 date-counts)]
+              {:key_as_string (str date "T00:00:00.000Z") :doc_count doc-count})})
+
+(deftest temporal-facets-with-several-applied-values-test
+  (are3 [query-params buckets expected]
+    (is (= expected
+           (titles-and-counts
+            (hv2/hierarchical-bucket-map->facets-v2
+             :temporal-facet buckets "http://localhost:3003/granules.json" query-params))))
+
+    "Two years: each year reports its own count and months."
+    {"temporal_facet[0][year]" "2020"
+     "temporal_facet[1][year]" "2021"}
+    (date-buckets "2020-01-01" 2 "2020-02-01" 3 "2021-01-01" 4)
+    [["2020" 5 ["01" 2] ["02" 3]]
+     ["2021" 4 ["01" 4]]]
+
+    "Two months of one year: each month reports its own count and days."
+    {"temporal_facet[0][year]" "2020"
+     "temporal_facet[0][month]" "01"
+     "temporal_facet[1][year]" "2020"
+     "temporal_facet[1][month]" "02"}
+    (date-buckets "2020-01-01" 1 "2020-01-02" 2 "2020-02-01" 4)
+    [["2020" 7 ["01" 3 ["01" 1] ["02" 2]] ["02" 4 ["01" 4]]]]))
+
 (def expected-nested-facet-aggregations-for-science-keywords
   {:nested {:path :science-keywords-humanized},
    :aggs
