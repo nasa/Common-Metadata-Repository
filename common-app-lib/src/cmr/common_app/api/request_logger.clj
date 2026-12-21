@@ -21,26 +21,33 @@
 
 (defn- request->uri
   "Reconstruct a url that a request client may have asked for (assuming port
-   number was given). Special care is taken to scrub token from the URL parameter
-   list if provided at 'token'."
+   number was given), with its token parameters scrubbed."
   [request]
   ;; Another filter may have already parsed the parameters found at :query-params,
   ;; use that to save time, otherwise do it ourself from :query-string
-  (let [raw-query (or (:query-params request) (codec/form-encode (:query-string request)))
-        token (get raw-query "token")
+  (let [query (or (:query-params request)
+                  (:query-params (params/assoc-query-params request "UTF-8")))
         request-scheme (:scheme request)
-        clean-query (if (nil? token)
-                      raw-query
-                      (assoc raw-query "token" (util/scrub-token token)))
-        encoded-query (codec/form-encode clean-query)]
+        encoded-query (codec/form-encode query)]
     ;; build: <protocol>://<server>:<port><path><question-mark><params>
-    (format "%s://%s:%s%s%s%s"
-            (when request-scheme (name request-scheme))
-            (or (:server-name request) nil)
-            (or (:server-port request) nil)
-            (or (:uri request) nil)
-            (if (empty? encoded-query) "" "?") ;; don't show if no query
-            encoded-query)))
+    (util/scrub-url-tokens
+     (format "%s://%s:%s%s%s%s"
+             (when request-scheme (name request-scheme))
+             (or (:server-name request) nil)
+             (or (:server-port request) nil)
+             (or (:uri request) nil)
+             (if (empty? encoded-query) "" "?") ;; don't show if no query
+             encoded-query))))
+
+(def ^:private token-headers
+  "Request headers that can hold a token."
+  ["authorization" "echo-token" "cookie"])
+
+(defn- scrub-headers
+  "Masks the token headers, and scrubs the URLs in the other headers, such as referer."
+  [headers]
+  (merge (update-vals headers util/scrub-url-tokens)
+         (zipmap (filter #(contains? headers %) token-headers) (repeat "*****"))))
 
 (defn- scrub-token-from-map
   "Scrub out a token keyed at field-name from a map"
@@ -199,7 +206,7 @@
                       ;; information.
                       (as-> data (if (= id :ignore-id) data (assoc data "log-id" id)))
                       ;; assume that (add-body-hashes) has been run and reuse data
-                      (into (:headers request)) ;; Bring in all the existing headers
+                      (into (scrub-headers (:headers request))) ;; Bring in all the existing headers
                       (assoc "cmr-hit" (get-in response [:headers "CMR-Hit"] nil)
                              "cmr-took" (get-in response [:headers "CMR-Took"] nil)
                              "form-params" (dump-param form-params :form-params)
@@ -216,7 +223,6 @@
                              ;; do these last
                              "log-cost" (- (tk/now-ms) log-start)
                              "duration" (- (tk/now-ms) ring-start))
-                      (as-> data (if (contains? data "authorization") (assoc data "authorization" "*****") data))
                       (util/remove-nil-keys))]
          (report (json/generate-string note))
          response)))))

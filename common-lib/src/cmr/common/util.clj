@@ -1042,6 +1042,12 @@
            (<= token-length 14)) (str (subs token 0 (- token-length 5)) "XXX")
       :else "XXX")))
 
+(defn scrub-url-tokens
+  "Scrubs the values of the token query parameters in text that contains URLs."
+  [text]
+  (string/replace text #"(?i)([?&]token=)([^&#\s\"]+)"
+                  (fn [[_ parameter token]] (str parameter (scrub-token token)))))
+
 (defn is-jwt-token?
   "Check if a token matches the JWT pattern (Base64.Base64.Base64) and if it
    does, try to look inside the header section and verify that the token is JWT

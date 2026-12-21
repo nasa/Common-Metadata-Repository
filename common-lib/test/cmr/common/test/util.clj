@@ -152,6 +152,18 @@
    (is (= "XXX"
           (util/scrub-token token-with-less-than-5-chars)))))
 
+(deftest scrub-url-tokens-test
+  (util/are3 [expected text]
+    (is (= expected (util/scrub-url-tokens text)))
+
+    "every token parameter"
+    "\"GET /collections?token=12345XXXcdefg&page_size=1&token=XXX HTTP/1.1\" 200"
+    "\"GET /collections?token=1234567890abcdefg&page_size=1&token=1234 HTTP/1.1\" 200"
+
+    "other parameters are kept"
+    "https://example.gov/search?short_name=token&my_token=1234567890"
+    "https://example.gov/search?short_name=token&my_token=1234567890"))
+
 (deftest remove-map-keys-test
   (is (= {:a true :c "value" :d false}
          (util/remove-map-keys

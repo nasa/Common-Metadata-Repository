@@ -6,13 +6,14 @@
    [cmr.common.lifecycle :as lifecycle]
    [cmr.common.log :refer [info error]]
    [cmr.common.mime-types :as mt]
+   [cmr.common.util :as util]
    [ring.adapter.jetty :as jetty])
   (:import
    (java.io ByteArrayInputStream InputStream)
    (org.eclipse.jetty.server Server CustomRequestLog Connector HttpConnectionFactory)
    (org.eclipse.jetty.server.handler.gzip GzipHandler)
    (org.eclipse.jetty.http UriCompliance)
-   (org.eclipse.jetty.server Slf4jRequestLogWriter)))
+   (org.eclipse.jetty.server RequestLog$Writer Slf4jRequestLogWriter)))
 
 (def MIN_THREADS
   "The minimum number of threads for Jetty to use to process requests. The was originally set to the
@@ -150,12 +151,20 @@
                    all-buffers
                    current-buffer)))))))
 
+(defn- create-access-log-writer
+  "Returns a writer that scrubs the tokens in the URLs of each access log entry."
+  []
+  (let [writer (doto (Slf4jRequestLogWriter.) .start)]
+    (reify RequestLog$Writer
+      (write [_ entry]
+        (.write writer (util/scrub-url-tokens entry))))))
+
 (defn create-access-log-handler
   "Setup access logging for each application. Access log entries will go to stdout similar to
   application logging. As a result the access log entries will be in the same log as the
   application log."
   [server]
-  (let [log-writer (Slf4jRequestLogWriter.)
+  (let [log-writer (create-access-log-writer)
         log-format (str CustomRequestLog/EXTENDED_NCSA_FORMAT " %{yyyy-MM-dd HH:mm:ss.SSS}t")]
     (doto server
       (.setRequestLog
