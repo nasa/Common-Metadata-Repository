@@ -82,6 +82,12 @@
   shorter, will cause unnecessary retries."
   {:default 400 :type Long})
 
+(declare redis-pool-max-wait-ms)
+(defconfig redis-pool-max-wait-ms
+  "How long to wait for a free connection from the pool in ms. -1 waits forever, even after Redis comes
+  back from an outage: only another caller returning a connection wakes the waiting threads."
+  {:default -1 :type Long})
+
 (defn redis-conn-opts
   "Redis default and write connection options to be used with wcar."
   []
@@ -89,7 +95,8 @@
           :port (redis-port)
           :password (redis-password)
           :timeout-ms (redis-timeout-ms)}
-   :pool {:max-total (web-server/MAX_THREADS)}})
+   :pool {:max-total (web-server/MAX_THREADS)
+          :max-wait-ms (redis-pool-max-wait-ms)}})
 
 (defn redis-read-conn-opts
   "Redis default read connection options to be used with wcar."
@@ -98,7 +105,8 @@
           :port (redis-read-port)
           :password (redis-password)
           :timeout-ms (redis-timeout-ms)}
-   :pool {:max-total (web-server/MAX_THREADS)}})
+   :pool {:max-total (web-server/MAX_THREADS)
+          :max-wait-ms (redis-pool-max-wait-ms)}})
 
 (defn redis-collection-metadata-cache-conn-opts
   "Redis collection-metadata-cache default and write connection options to be used with wcar."
@@ -107,7 +115,8 @@
           :port (redis-collection-metadata-port)
           :password (redis-password)
           :timeout-ms (redis-collection-metadata-timeout-ms)}
-   :pool {:max-total (web-server/MAX_THREADS)}})
+   :pool {:max-total (web-server/MAX_THREADS)
+          :max-wait-ms (redis-pool-max-wait-ms)}})
 
 (defn redis-collection-metadata-cache-read-conn-opts
   "Redis collecltion-metadata-cache read connection options to be used with wcar."
@@ -116,4 +125,5 @@
           :port (redis-collection-metadata-read-port)
           :password (redis-password)
           :timeout-ms (redis-collection-metadata-timeout-ms)}
-   :pool {:max-total (web-server/MAX_THREADS)}})
+   :pool {:max-total (web-server/MAX_THREADS)
+          :max-wait-ms (redis-pool-max-wait-ms)}})
