@@ -628,10 +628,10 @@
 (defn string->gzip-bytes
   "Convert a string to an array of compressed bytes"
   [input]
-  (let [output (ByteArrayOutputStream.)
-        gzip (GZIPOutputStream. output)]
-    (io/copy input gzip)
-    (.finish gzip)
+  (let [output (ByteArrayOutputStream.)]
+    ;; Closed, because otherwise its native memory is held until it is garbage collected.
+    (with-open [gzip (GZIPOutputStream. output)]
+      (io/copy input gzip))
     (.toByteArray output)))
 
 (defn string->gzip-base64
