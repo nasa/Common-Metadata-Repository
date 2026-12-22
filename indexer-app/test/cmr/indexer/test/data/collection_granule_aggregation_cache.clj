@@ -53,6 +53,21 @@
              edn/read-string
              (#'cgac/cached-value->coll-gran-aggregates)))))
 
+(deftest get-coll-gran-aggregates-test
+  (let [cgac-cache (in-memory-cache/create-in-memory-cache)
+        context {:system {:caches {cgac/coll-gran-aggregate-cache-key cgac-cache}}}]
+    (cache/set-value cgac-cache
+                     cgac/coll-gran-aggregate-cache-key
+                     (assoc (#'cgac/coll-gran-aggregates->cachable-value sample-coll-gran-aggregates)
+                            "C3-PROV1" {:granule-start-date "not a date"}))
+    (testing "only the requested collection's dates are parsed"
+      (are [concept-id] (= (get sample-coll-gran-aggregates concept-id)
+                           (cgac/get-coll-gran-aggregates context concept-id))
+        "C1-PROV1"
+        "C2-PROV1"))
+    (testing "a collection without granules"
+      (is (nil? (cgac/get-coll-gran-aggregates context "C4-PROV1"))))))
+
 ;; Regression test for CMR-11401 (bulk-index was called with concept-batches and es-cluster-name swapped).
 (deftest partial-cache-refresh-reindexes-updated-collections-test
   (testing "collections with updated temporal ranges are reindexed with proper concept batches"

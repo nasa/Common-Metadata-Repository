@@ -158,15 +158,17 @@
          (update :granule-end-date joda-time->cachable-value)))
    coll-gran-aggregates))
 
+(defn- cached-value->coll-gran-aggregate
+  "Parses the cached granule aggregate of one collection."
+  [aggregate-map]
+  (-> aggregate-map
+      (update :granule-start-date cached-value->joda-time)
+      (update :granule-end-date cached-value->joda-time)))
+
 (defn- cached-value->coll-gran-aggregates
   "Parses a cached value into a collection granule aggregates map."
   [cached-value]
-  (util/map-values
-   (fn [aggregate-map]
-     (-> aggregate-map
-         (update :granule-start-date cached-value->joda-time)
-         (update :granule-end-date cached-value->joda-time)))
-   cached-value))
+  (util/map-values cached-value->coll-gran-aggregate cached-value))
 
 (defn- merge-granule-times
   "Merges the granule time maps returning a composite of times. Will only ever expand the ranges."
@@ -252,6 +254,6 @@
         cached-value (c/get-value cache
                                   coll-gran-aggregate-cache-key
                                   (fn [] (coll-gran-aggregates->cachable-value
-                                          (fetch-coll-gran-aggregates context))))
-        cga-map (cached-value->coll-gran-aggregates cached-value)]
-    (get cga-map concept-id)))
+                                          (fetch-coll-gran-aggregates context))))]
+    ;; Not the whole map: it has every collection with granules, and this runs for each one indexed.
+    (some-> (get cached-value concept-id) cached-value->coll-gran-aggregate)))
