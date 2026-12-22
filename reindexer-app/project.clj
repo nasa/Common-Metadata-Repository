@@ -13,6 +13,7 @@
                  [nasa-cmr/cmr-indexer-app "0.1.0-SNAPSHOT"]
                  [nasa-cmr/cmr-metadata-db-app "0.1.0-SNAPSHOT"]
                  [nasa-cmr/cmr-oracle-lib "0.1.0-SNAPSHOT"]
+                 [nasa-cmr/cmr-redis-utils-lib "0.1.0-SNAPSHOT"]
                  [nasa-cmr/cmr-transmit-lib "0.1.0-SNAPSHOT"]
                  ;; replaces org.bouncycastle/bcpkix-jdk15on
                  [org.bouncycastle/bcpkix-jdk18on]
@@ -23,7 +24,11 @@
                  [ring/ring-codec "1.3.0"]
                  [ring/ring-core "1.15.4"]
                  [ring/ring-jetty-adapter "1.15.4"
-                  :exclusions [org.eclipse.jetty.ee9/jetty-ee9-servlet]]]
+                  :exclusions [org.eclipse.jetty.ee9/jetty-ee9-servlet]]
+                 ;; The same version as aws-java-sdk2-version in message-queue-lib. Only the async client
+                 ;; needs netty.
+                 [software.amazon.awssdk/dynamodb "2.33.4"
+                  :exclusions [software.amazon.awssdk/netty-nio-client]]]
   :plugins [[lein-parent "0.3.9"]
             [lein-shell "0.5.0"]]
   :jvm-opts ^:replace ["-server"

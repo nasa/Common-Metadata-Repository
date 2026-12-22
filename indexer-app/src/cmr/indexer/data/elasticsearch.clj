@@ -446,27 +446,6 @@
   (stop [this _system]
     this))
 
-(def ^:private elastic-http-try-count->wait-before-retry-time
-  "A map of of the previous number of tries to communicate with Elasticsearch over http to the amount
-  of time to wait before retrying an http request. Will stop retrying if the number of requests
-  exceeds what is configured here. Bulk indexing is expected to succeed everytime so this is fairly
-  aggressive about retrying and waiting."
-  {1 100
-   2 1000
-   ;; 10 seconds
-   3 (* 10 util/second-as-milliseconds)
-   ;; 5 minutes
-   4 (* 5 60 util/second-as-milliseconds)})
-
-(defn elastic-retry-handler
-  "A custom http retry handler for use with elastic connections"
-  [ex try-count _http-context]
-  (when-let [sleep-time (elastic-http-try-count->wait-before-retry-time try-count)]
-    (warn (format "Elasticsearch HTTP Request failed due to %s. %s try. Waiting %s ms before retrying."
-                  (.getMessage ex) try-count sleep-time))
-    (Thread/sleep sleep-time)
-    true))
-
 (defn create-elasticsearch-store
   "Creates the Elasticsearch store."
   [config es-cluster-name]
@@ -545,8 +524,11 @@
           (util/doall-recursive (mapv #(assoc elastic-doc :_index %) index-names)))))
 
     (catch Throwable e
+      ;; A caller with on-error can convert the same concepts again and again while something is down.
       (error e (str "Skipping failed catalog item. Exception trying to convert concept to elastic doc:"
-                    (pr-str concept)))
+                    (pr-str (if on-error
+                              (select-keys concept [:concept-id :revision-id])
+                              concept))))
       (when on-error
         (on-error concept))
       nil)))
@@ -563,8 +545,9 @@
         flatten)))
 
 (defn- handle-bulk-index-response
-  "Logs and returns the :_id, :status and :error of each doc that failed, other than version
-  conflicts (409) and deletes that aren't found (404). A response without items failed as a whole."
+  "Logs and returns the :failures, the :_id, :status and :error of each doc that failed, and the number
+  of :conflicts (409). A delete that isn't found (404) is neither. A response without items failed as a
+  whole."
   [docs response]
   (let [failures (if-let [items (:items response)]
                    (for [item items
@@ -576,7 +559,8 @@
                      (merge {:_id _id} (select-keys response [:status :error]))))]
     (doseq [{:keys [_id status error]} failures]
       (log/error (format "[%s] failed bulk indexing with status [%s] and error [%s]" _id status error)))
-    failures))
+    {:failures failures
+     :conflicts (count (filter #(= 409 (:status (val (first %)))) (:items response)))}))
 
 (def ^:private merge-suggestion-script
   "Painless script that merges a suggestion into the stored one: a newer run replaces it, an older
@@ -646,17 +630,18 @@
 
 (defn bulk-index-documents
   "Save a batch of documents in Elasticsearch. Returns the :_id, :status and :error of each one that
-  failed."
+  failed as :failures, and the number that had a newer version in Elasticsearch as :conflicts."
   ([context docs es-cluster-name]
    (bulk-index-documents context docs es-cluster-name nil))
   ([context docs es-cluster-name {:keys [all-revisions-index?]}]
-   (reduce (fn [failures docs-batch]
-             (let [bulk-operations (cmr-bulk/create-bulk-index-operations docs-batch all-revisions-index?)
-                   conn (indexer-util/context->conn context es-cluster-name)
-                   response (es-helper/bulk conn bulk-operations)]
-               (into failures (handle-bulk-index-response docs-batch response))))
-           []
-           (partition-all (max-bulk-operations-per-request) docs))))
+   (let [conn (indexer-util/context->conn context es-cluster-name)
+         results (mapv (fn [docs-batch]
+                         (->> (cmr-bulk/create-bulk-index-operations docs-batch all-revisions-index?)
+                              (es-helper/bulk conn)
+                              (handle-bulk-index-response docs-batch)))
+                       (partition-all (max-bulk-operations-per-request) docs))]
+     {:failures (mapcat :failures results)
+      :conflicts (reduce + (map :conflicts results))})))
 
 (defn get-es-cluster-conn
   [context es-index-or-alias]

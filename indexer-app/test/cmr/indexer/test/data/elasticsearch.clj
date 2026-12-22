@@ -88,18 +88,18 @@
                      (with-redefs [indexer-util/context->conn (constantly nil)
                                    es-helper/bulk (constantly response)]
                        (es/bulk-index-documents {} docs "gran-elastic")))]
-    (testing "returns the documents that failed, except conflicts and missing deletes"
-      (is (= [{:_id "G1-PROV1" :status 400 :error "mapping"}]
+    (testing "returns the documents that failed, without missing deletes, and the number of conflicts"
+      (is (= {:failures [{:_id "G1-PROV1" :status 400 :error "mapping"}] :conflicts 1}
              (bulk-index {:items [{:index {:_id "G1-PROV1" :status 400 :error "mapping"}}
                                   {:index {:_id "G2-PROV1" :status 409 :error "conflict"}}
                                   {:delete {:_id "G3-PROV1" :status 404}}]}))))
     (testing "returns indexed documents that weren't found, which means their index is missing"
       (is (= [{:_id "G1-PROV1" :status 404 :error "no such index"}]
-             (bulk-index {:items [{:index {:_id "G1-PROV1" :status 404 :error "no such index"}}]}))))
+             (:failures (bulk-index {:items [{:index {:_id "G1-PROV1" :status 404 :error "no such index"}}]})))))
     (testing "returns every document when the whole request fails"
       (is (= (for [id ["G1-PROV1" "G2-PROV1" "G3-PROV1"]]
                {:_id id :status 429 :error "rejected"})
-             (bulk-index {:status 429 :error "rejected"}))))))
+             (:failures (bulk-index {:status 429 :error "rejected"})))))))
 
 (deftest delete-granule-index-test
   (with-redefs [indexer-util/context->conn (constantly :connection)]
