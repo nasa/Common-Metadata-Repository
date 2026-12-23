@@ -39,6 +39,13 @@
   {:default 5
    :type Long})
 
+(declare reindexer-allow-yellow-elastic)
+(defconfig reindexer-allow-yellow-elastic
+  "Whether to index while an Elasticsearch cluster is yellow. Meant for single node clusters, which are
+  never green."
+  {:default false
+   :type Boolean})
+
 (declare reindexer-job-table)
 (defconfig reindexer-job-table
   "DynamoDB table that holds the job records."

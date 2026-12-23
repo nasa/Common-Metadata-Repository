@@ -105,12 +105,12 @@
   (check-in worker))
 
 (defn- wait-for-green-elastic
-  "Checks in, and returns once both Elasticsearch clusters are green."
+  "Checks in, and returns once both Elasticsearch clusters are ready, which normally means green."
   [{:keys [job] :as worker}]
   (check-in worker)
   (loop [waiting? false]
     (let [health (es-health/get-health worker)]
-      (if (es-health/green? health)
+      (if (es-health/ready? health)
         (when waiting?
           (log-event {:event "resumed-es-green" :request-id (:job-id job)}))
         (do

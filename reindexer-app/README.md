@@ -124,12 +124,17 @@ A task runs up to five granule scans at a time. More jobs wait for their turn.
 | `CMR_REINDEXER_INDEX_BATCH_SIZE` | 500 | Concepts loaded and written at a time |
 | `CMR_MAX_BULK_OPERATIONS_PER_REQUEST` | 50 | Documents in each bulk request. Set it to the batch size; the default is much slower. |
 | `CMR_REDIS_POOL_MAX_WAIT_MS` | -1 | Set it to 3000. With the default, a job can hang after a Redis outage. |
+| `CMR_DB_CONNECTION_WAIT_TIMEOUT` | 600 | Seconds to wait for a database connection. Set it to 30, so a stuck wait is soon retried. |
+| `CMR_COLLECTION_LARGE_FILE_PROVIDERS_REINDEX_BATCH_SIZE` | 1 | Collections of `GHRSSTCWIC` and `NOAA_NCEI` indexed at a time. Set it to 20; the default uses only one CPU core. |
 | `CMR_REINDEXER_ID_RANGE_CHUNK_SIZE` | 20000 | Row ids in each window of a provider run |
 | `CMR_REINDEXER_PAGE_SIZE` | 1000 | Rows in each page of the other runs |
 | `CMR_REINDEXER_LEASE_MINUTES` | 5 | How long a job can go without a sign of life before another task takes it over |
 | `CMR_REINDEXER_DYNAMODB_ENDPOINT` | | URL of a local DynamoDB |
+| `CMR_REINDEXER_ALLOW_YELLOW_ELASTIC` | false | Index while a cluster is yellow. A cluster with a single node always is. |
 
 It also needs the indexer's settings for Elasticsearch, Redis and the other CMR apps, and metadata-db's for the database. Settings that shape documents, such as `CMR_APPROVED_PIPELINE_DOCUMENTS`, `CMR_ONGOING_DAYS` and `CMR_OPENSEARCH_CONSORTIUMS`, must have the same values as in the indexer.
+
+dev-system starts the app when its database is external: `CMR_DEV_SYSTEM_DB_TYPE=external`, or `(reset :db :external)` in the REPL. There it keeps the jobs in memory, and indexes while a cluster is yellow.
 
 ***
 

@@ -162,7 +162,7 @@
   (let [revision-id (or (find-live-revision-id db concept-id)
                         (errors/throw-service-error
                          :not-found (format "Concept not found: %s" concept-id)))]
-    (when-not (es-health/green? (es-health/get-health system))
+    (when-not (es-health/ready? (es-health/get-health system))
       (errors/throw-service-error :service-unavailable
                                   "Elasticsearch is not green; retry later"))
     (let [{:keys [embedded-systems]} (concept-indexer/with-fresh-caches

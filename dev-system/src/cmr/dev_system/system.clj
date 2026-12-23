@@ -30,6 +30,9 @@
    [cmr.mock-echo.system :as mock-echo-system]
    [cmr.redis-utils.config :as redis-config]
    [cmr.redis-utils.embedded-redis-server :as redis-server]
+   [cmr.reindexer.config :as reindexer-config]
+   [cmr.reindexer.data.memory-job-store :as memory-job-store]
+   [cmr.reindexer.system :as reindexer-system]
    [cmr.search.system :as search-system]
    [cmr.transmit.config :as transmit-config]
    [cmr.virtual-product.config :as vp-config]
@@ -67,6 +70,8 @@
             :stop search-system/stop}
    :bootstrap {:start bootstrap-system/start
                :stop bootstrap-system/stop}
+   :reindexer {:start reindexer-system/start
+               :stop reindexer-system/stop}
    :access-control {:start access-control-system/dev-start
                     :stop access-control-system/stop}
    :virtual-product {:start vp-system/start
@@ -74,7 +79,8 @@
 
 (def app-startup-order
   "Defines the order in which applications should be started"
-  [:mock-echo :metadata-db :access-control :indexer :ingest :search :virtual-product :bootstrap])
+  [:mock-echo :metadata-db :access-control :indexer :ingest :search :virtual-product :bootstrap
+   :reindexer])
 
 (defn- update-app-web-server-options
   "Update the web configuration options for the passed app system."
@@ -244,6 +250,16 @@
                       (bootstrap-system/create-system))]
 				(assoc sys-with-db :queue-broker queue-broker)))
 
+#_{:clj-kondo/ignore [:unresolved-var]}
+(defn create-reindexer-app
+  "Create an instance of the reindexer application, or nil with the in-memory database, which its
+  scan SQL can't read."
+  [db-component]
+  (when-not db-component
+    ;; The replicas of a single node cluster are never assigned, so it stays yellow.
+    (reindexer-config/set-reindexer-allow-yellow-elastic! true)
+    (assoc (reindexer-system/create-system) :job-store (memory-job-store/create-job-store))))
+
 (defmulti create-ingest-app
   "Create an instance of the ingest application."
   (fn [db-type _queue-broker]
@@ -302,6 +318,7 @@
               :access-control (create-access-control-app queue-broker)
               :metadata-db (create-metadata-db-app db-component queue-broker)
               :bootstrap (create-bootstrap-app db-component queue-broker)
+              :reindexer (create-reindexer-app db-component)
               :indexer (create-indexer-app queue-broker)
               :ingest (create-ingest-app db queue-broker)
               :search (create-search-app db-component queue-broker)

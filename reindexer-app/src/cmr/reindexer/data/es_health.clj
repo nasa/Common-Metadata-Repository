@@ -2,7 +2,8 @@
   "Reads the health of the Elasticsearch clusters."
   (:require
    [clj-http.client :as client]
-   [cmr.common.log :refer [warn]]))
+   [cmr.common.log :refer [warn]]
+   [cmr.reindexer.config :as config]))
 
 (def ^:private cache-ms
   "How long a result is reused, so several jobs don't each ask Elasticsearch."
@@ -39,3 +40,10 @@
 (defn green?
   [health]
   (every? #{"green"} (vals health)))
+
+(defn ready?
+  "Whether the clusters are healthy enough to index."
+  [health]
+  (or (green? health)
+      (and (config/reindexer-allow-yellow-elastic)
+           (every? #{"green" "yellow"} (vals health)))))
