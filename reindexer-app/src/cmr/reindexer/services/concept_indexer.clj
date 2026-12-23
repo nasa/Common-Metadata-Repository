@@ -3,7 +3,9 @@
   indexer."
   (:require
    [cmr.acl.acl-fetcher :as acl-fetcher]
+   [cmr.common-app.services.kms-lookup :as kms-lookup]
    [cmr.common.cache.in-memory-cache :as mem-cache]
+   [cmr.common.hash-cache :as hash-cache]
    [cmr.common.log :refer [warn]]
    [cmr.common.util :as util]
    [cmr.elastic-utils.config :as es-config]
@@ -50,10 +52,22 @@
                   system)
     system))
 
+(defn- read-once
+  "Returns a view of the hash cache that reads each field only once."
+  [cache]
+  (let [get-value (memoize (partial hash-cache/get-value cache))]
+    (reify hash-cache/CmrHashCache
+      (get-value [_ cache-key field]
+        (get-value cache-key field)))))
+
 (defn- convert
   "Returns the documents of the concepts, and the concepts that can't be converted."
   [context concepts]
   (let [unconverted (atom [])
+        ;; Each lookup in these reads the whole list of a keyword scheme from Redis.
+        context (reduce #(update-in %1 [:system :caches %2] read-once)
+                        context
+                        [kms-lookup/kms-short-name-cache-key kms-lookup/kms-umm-c-cache-key])
         docs (index-service/prepare-batch context concepts {:on-error #(swap! unconverted conj %)})]
     [docs @unconverted]))
 

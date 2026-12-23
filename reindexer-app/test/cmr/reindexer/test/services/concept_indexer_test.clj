@@ -2,6 +2,8 @@
   (:require
    [clojure.test :refer [deftest is testing]]
    [cmr.acl.acl-fetcher :as acl-fetcher]
+   [cmr.common-app.services.kms-lookup :as kms-lookup]
+   [cmr.common.hash-cache :as hash-cache]
    [cmr.elastic-utils.config :as es-config]
    [cmr.indexer.data.elasticsearch :as es]
    [cmr.indexer.data.index-set :as index-set]
@@ -113,6 +115,26 @@
     (testing "all collections are, because the others may lack their KMS fields"
       (is (= [0 ["C1-PROV1" "C2-PROV1"] ["C1-PROV1" "C2-PROV1"]]
              (converted :collection ["C1-PROV1" "C2-PROV1"]))))))
+
+(deftest keyword-lookup-test
+  (testing "converting a batch reads each list of keywords once, not for each keyword"
+    (let [schemes-read (atom [])
+          cache (reify hash-cache/CmrHashCache
+                  (get-value [_ _cache-key scheme]
+                    (swap! schemes-read conj scheme)
+                    {"aqua" {:short-name "AQUA"} "terra" {:short-name "TERRA"}}))]
+      (with-redefs [index-service/prepare-batch
+                    (fn [context short-names _options]
+                      (dotimes [_ 2]
+                        (kms-lookup/lookup-by-umm-c-keyword
+                         context :science-keywords {:Category "EARTH SCIENCE"}))
+                      (mapv #(kms-lookup/lookup-by-short-name context :platforms %) short-names))]
+        (is (= [[{:short-name "AQUA"} {:short-name "TERRA"}] []]
+               (#'concept-indexer/convert
+                {:system {:caches {kms-lookup/kms-short-name-cache-key cache
+                                   kms-lookup/kms-umm-c-cache-key cache}}}
+                ["AQUA" "TERRA"])))
+        (is (= [:science-keywords :platforms] @schemes-read))))))
 
 (deftest temporary-failure-test
   (let [granules [granule {:concept-id "G3-PROV1"}]
