@@ -58,11 +58,11 @@
 (deftest start-job-test
   (are3 [uri request expected-job]
     (let [system (create-system)
-          [status {:keys [request_id]}] (send-request system :post uri request)]
+          [status {:keys [job_id]}] (send-request system :post uri request)]
       (is (= 202 status))
-      (is (= [request_id] @(:started-jobs system)))
+      (is (= [job_id] @(:started-jobs system)))
       (is (= (merge {:status "running" :before "2026-12-10T00:00:00Z"} expected-job)
-             (select-keys (job-store/get-job (:job-store system) request_id)
+             (select-keys (job-store/get-job (:job-store system) job_id)
                           [:status :concept-type :providers-requested :collection-id :after :before
                            :source-url]))))
 
@@ -157,15 +157,18 @@
                                   index-service/index-concept-by-concept-id-revision-id
                                   (fn [_context concept-id revision-id _options]
                                     (swap! indexed conj [concept-id revision-id]))]
-                      {:status (first (send-request system :post (str "/reindex/concept/" concept-id)))
-                       :indexed @indexed
-                       :jobs (map (juxt :status :total-dispatched)
-                                  (job-store/find-jobs (:job-store system) nil nil))})))]
+                      (let [[status {:keys [job_id]}] (send-request
+                                                       system :post (str "/reindex/concept/" concept-id))
+                            jobs (job-store/find-jobs (:job-store system) nil nil)]
+                        (is (= job_id (:job-id (first jobs))))
+                        {:status status
+                         :indexed @indexed
+                         :jobs (map (juxt :status :total-dispatched) jobs)}))))]
     (testing "a collection"
-      (is (= {:status 202 :indexed [["C1-PROV1" 3]] :jobs [["completed" 1]]}
+      (is (= {:status 200 :indexed [["C1-PROV1" 3]] :jobs [["completed" 1]]}
              (reindex {:concept-id "C1-PROV1" :revision-id 3}))))
     (testing "a subscription of the CMR provider, which isn't in the providers table"
-      (is (= {:status 202 :indexed [["SUB1-CMR" 1]] :jobs [["completed" 1]]}
+      (is (= {:status 200 :indexed [["SUB1-CMR" 1]] :jobs [["completed" 1]]}
              (reindex {:concept-id "SUB1-CMR" :revision-id 1}))))
     (testing "a type that has no index isn't found"
       (is (= {:status 404 :indexed [] :jobs []}
@@ -176,7 +179,7 @@
 
 (deftest job-control-test
   (let [system (create-system)
-        [_ {job-id :request_id}] (send-request system :post "/reindex/granules/provider/PROV1")
+        [_ {job-id :job_id}] (send-request system :post "/reindex/granules/provider/PROV1")
         job-uri (str "/jobs/" job-id)]
     (testing "a run that overlaps a running job is refused"
       (is (= [409 {:errors [(format "Job %s is already reindexing PROV1" job-id)]}]
@@ -192,7 +195,7 @@
 
 (deftest job-permission-test
   (let [system (create-system)
-        [_ {job-id :request_id}] (send-request system :post "/reindex/granules/provider/PROV1")
+        [_ {job-id :job_id}] (send-request system :post "/reindex/granules/provider/PROV1")
         job-uri (str "/jobs/" job-id)]
     (testing "listing and reading jobs needs no token"
       (let [[status {:keys [jobs]}] (send-request system :get "/jobs" {:query "status=running"

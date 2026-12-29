@@ -105,10 +105,10 @@
     (let [health (es-health/get-health worker)]
       (if (es-health/ready? health)
         (when waiting?
-          (log-event {:event "resumed-es-green" :request-id (:job-id job)}))
+          (log-event {:event "resumed-es-green" :job-id (:job-id job)}))
         (do
           (when-not waiting?
-            (log-event {:event "waiting-es-not-green" :request-id (:job-id job) :health health}))
+            (log-event {:event "waiting-es-not-green" :job-id (:job-id job) :health health}))
           (wait worker check-in-ms)
           (recur true))))))
 
@@ -212,7 +212,7 @@
                                           (util/remove-nil-keys {:scan-cursor last-id
                                                                  :scan-provider provider-id}))})
           (reset! failures 0)
-          (log-event (merge results {:event "page-indexed" :request-id (:job-id job)
+          (log-event (merge results {:event "page-indexed" :job-id (:job-id job)
                                      :provider-id provider-id :cursor last-id
                                      :ids-found (count concept-ids)
                                      :scan-ms scan-ms :index-ms index-ms}))
@@ -260,7 +260,7 @@
 (defn- finish
   [{:keys [job-store job]} status]
   (when (jobs/finish-job job-store job status)
-    (log-event {:event "job-finished" :request-id (:job-id job) :status status})))
+    (log-event {:event "job-finished" :job-id (:job-id job) :status status})))
 
 (defn- run-to-end
   "Runs the job from its last saved cursor and marks it as completed."
@@ -302,7 +302,7 @@
     (catch Throwable e
       (if (stopped? e)
         (do
-          (log-event {:event "job-stopped" :request-id (:job-id job) :reason (ex-message e)})
+          (log-event {:event "job-stopped" :job-id (:job-id job) :reason (ex-message e)})
           (when (realized? stop-signal)
             (jobs/hand-over-job job-store job)))
         (do
@@ -314,7 +314,7 @@
   [{:keys [running-jobs] :as system} {:keys [job-id owner concept-type] :as job}]
   ;; Added here rather than on the new thread, so the lease is renewed from the start.
   (swap! running-jobs assoc owner job)
-  (log-event {:event "job-started" :request-id job-id :concept-type concept-type
+  (log-event {:event "job-started" :job-id job-id :concept-type concept-type
               :scan-provider (:scan-provider job) :scan-cursor (:scan-cursor job)})
   (future
     (try

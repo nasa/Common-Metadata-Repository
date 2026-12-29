@@ -25,10 +25,10 @@ The concept types are `collections`, `variables`, `services`, `tools`, `subscrip
         -d '{"provider_ids": ["PROV1", "PROV2"]}' \
         http://localhost:3007/reindex/granules/providers
 
-They return a 202 with the job's id:
+The bulk endpoints return a 202. `/reindex/concept/{concept-id}` returns a 200, because it indexes the concept first. The body has the job's id:
 
 ```json
-{"request_id": "2e231bdb-d899-46eb-bb34-f35a552b918d", "message": "Reindex started for provider PROV1"}
+{"job_id": "2e231bdb-d899-46eb-bb34-f35a552b918d", "message": "Reindex started for provider PROV1"}
 ```
 
 A run gets a 409 when another running job still has to reindex the same provider, collection or concept type. The message names that job. Other overlaps aren't detected: a provider's run and a run of one of its collections can run at the same time, and so can `generics` and `grids`.

@@ -40,7 +40,7 @@
 (defn- reindex
   "Starts a run and waits until its job has ended. Returns the job's status and number of failures."
   [path]
-  (let [job-path (str "jobs/" (:request_id (reindexer-request :post (str "reindex/" path))))
+  (let [job-path (str "jobs/" (:job_id (reindexer-request :post (str "reindex/" path))))
         deadline (+ (System/currentTimeMillis) job-timeout-ms)]
     (loop []
       (let [job (reindexer-request :get job-path)]

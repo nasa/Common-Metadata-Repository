@@ -77,7 +77,7 @@
   [{:keys [job-store] :as system} request fields message]
   (let [job (jobs/create-job job-store (assoc fields :source-url (source-url request)))]
     (job-runner/start-job system job)
-    (json-response 202 {:request-id (:job-id job) :message message})))
+    (json-response 202 {:job-id (:job-id job) :message message})))
 
 (defn- reindex-all-granules
   [{:keys [db] :as system} request]
@@ -175,7 +175,7 @@
                                                   :concept-id concept-id
                                                   :source-url (source-url request)
                                                   :total-dispatched 1})]
-      (json-response 202 {:request-id (:job-id job)
+      (json-response 200 {:job-id (:job-id job)
                           :message (format "Reindexed concept %s" concept-id)}))))
 
 (def reindex-routes
