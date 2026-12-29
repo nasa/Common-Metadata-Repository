@@ -1,6 +1,6 @@
 (ns cmr.reindexer.services.job-runner
   "Runs jobs on background threads and renews their leases. A job saves its cursor after every window or
-  page, which is where it goes on after a pause, a failure or the loss of its task."
+  page, and continues from it after a pause, a failure or the loss of its task."
   (:require
    [cheshire.core :as json]
    [clojure.string :as string]
@@ -20,8 +20,8 @@
    (java.util.concurrent Semaphore TimeUnit)))
 
 (def ^:private max-granule-scans
-  "Granule scans run at once in a task, so that they can't take every database connection. More wait for
-  their turn."
+  "Maximum number of granule scans a task runs at once, so that they can't take every database
+  connection."
   5)
 
 (def ^:private check-in-ms
@@ -33,7 +33,7 @@
   [10000 20000 30000])
 
 (def ^:private max-failures
-  "Failures in a row, about an hour's worth, after which a job is marked as failed."
+  "Failures in a row, about an hour of retries, after which a job is marked as failed."
   120)
 
 (def ^:private stop-timeout-ms
@@ -41,18 +41,11 @@
   20000)
 
 (def concept-type-route->concept-type
-  "Maps the concept types in URLs and job records to the ones used inside CMR."
-  {"variables" :variable
-   "services" :service
-   "tools" :tool
-   "collections" :collection
-   "generics" :generic
-   "data-quality-summaries" :data-quality-summary
-   "order-options" :order-option
-   "visualizations" :visualization
-   "subscriptions" :subscription
-   "grids" :grid
-   "citations" :citation})
+  "Maps the plural concept types in URLs and job records to concept types."
+  (into {}
+        (map (juxt common-concepts/pluralize-concept-type-name identity))
+        (concat [:collection :variable :service :tool :subscription :generic]
+                common-concepts/get-generic-non-draft-concept-types-array)))
 
 (defn create-runner
   "Returns the state of the task's workers, for the system map."
@@ -84,15 +77,15 @@
   (= ::stopped (:type (ex-data e))))
 
 (defn- update-job
-  "Changes the worker's job and renews its lease. Stops the worker if the job isn't its own to run any
-  more."
+  "Changes the worker's job and renews its lease. Stops the worker if the job is no longer its own."
   [{:keys [job-store job checked-in-at]} changes]
   (when-not (jobs/update-running-job job-store job changes)
     (stop-worker "The job was paused, cancelled or taken over"))
   (reset! checked-in-at (now-ms)))
 
 (defn- check-in
-  "Stops the worker if it has to. Asks the job store from time to time."
+  "Stops the worker if the task is stopping or the job is no longer its own. Checks the job store at
+  most every check-in-ms."
   [{:keys [stop-signal checked-in-at] :as worker}]
   (when (realized? stop-signal)
     (stop-worker "The task is stopping"))
@@ -170,32 +163,34 @@
 
 (defn- find-granule-window
   "Returns the next window of a provider's granule table, or nil when there are no more granules."
-  [db provider job cursor]
+  [db provider cursor date-range]
   (let [find-window (fn [start-id]
                       (let [end-id (+ start-id (config/reindexer-id-range-chunk-size))]
                         {:last-id end-id
                          :concept-ids (concept-scan/find-granules-in-window
-                                       db provider start-id end-id job)}))
+                                       db provider start-id end-id date-range)}))
         {:keys [concept-ids last-id] :as window} (some-> cursor find-window)]
     (if (seq concept-ids)
       window
       ;; Only at the start and after an empty window: a dated probe is costly.
-      (some-> (concept-scan/find-next-id db provider (or last-id 0) job) find-window))))
+      (some-> (concept-scan/find-next-id db provider (or last-id 0) date-range) find-window))))
 
 (defn- find-next-page
   "Returns the job's next window or page after the cursor, or nil when there are no more."
   [{:keys [db job]} provider cursor]
-  (cond
-    (jobs/provider-scan? job)
-    (find-granule-window db provider job cursor)
+  (let [{:keys [collection-id before]} job
+        date-range (select-keys job [:after :before])]
+    (cond
+      (jobs/provider-scan? job)
+      (find-granule-window db provider cursor date-range)
 
-    (:collection-id job)
-    (concept-scan/find-collection-granules db provider (:collection-id job) cursor
-                                           (config/reindexer-page-size) job)
+      collection-id
+      (concept-scan/find-collection-granules db provider collection-id cursor
+                                             (config/reindexer-page-size) date-range)
 
-    :else
-    (concept-scan/find-concepts db provider (job->concept-type job) cursor
-                                (config/reindexer-page-size) (:before job))))
+      :else
+      (concept-scan/find-concepts db provider (job->concept-type job) cursor
+                                  (config/reindexer-page-size) before))))
 
 (defn- scan
   "Indexes everything after the cursor, of one provider unless provider is nil."
@@ -210,21 +205,21 @@
                                           :total-failed failed
                                           :total-conflicts conflicts
                                           :active-ms (+ scan-ms index-ms)}))
-          ;; The totals go in with the cursor, so what is done again after an interruption isn't counted
-          ;; twice. They aren't added in the database, because the AWS client can send an update twice.
+          ;; Saved with the cursor so that repeated work isn't counted twice, and set rather than added
+          ;; to because the AWS client can send an update twice.
           (update-job worker {:set (merge @totals
                                           {:progressed-at (jobs/format-time (time-keeper/now))}
                                           (util/remove-nil-keys {:scan-cursor last-id
                                                                  :scan-provider provider-id}))})
           (reset! failures 0)
-          (log-event (merge results {:event "window-indexed" :request-id (:job-id job)
+          (log-event (merge results {:event "page-indexed" :request-id (:job-id job)
                                      :provider-id provider-id :cursor last-id
-                                     :revisions (count concept-ids)
+                                     :ids-found (count concept-ids)
                                      :scan-ms scan-ms :index-ms index-ms}))
           (recur last-id))))))
 
 (defn- run-scans
-  "Does what is left of the job."
+  "Scans what the job hasn't finished yet."
   [{:keys [db job] :as worker}]
   (let [{:keys [providers-requested collection-id scan-cursor scan-provider]} job]
     (cond
@@ -283,19 +278,20 @@
     (finish worker "completed")))
 
 (defn- run-with-retries
-  "Runs the job, going on from its cursor after a failure. Throws after too many without progress."
+  "Runs the job, continuing from its cursor after a failure. Throws after too many failures without
+  progress."
   [{:keys [job stop-signal failures] :as worker}]
-  (when (= ::failed
-           (try
-             (run-to-end worker)
-             (catch Exception e
-               (when (stopped? e)
-                 (throw e))
-               (record-error worker e)
-               (when (>= (swap! failures inc) max-failures)
-                 (throw e))
-               (warn e (format "Job %s failed and will go on from its cursor" (:job-id job)))
-               ::failed)))
+  (when-let [e (try
+                 (run-to-end worker)
+                 nil
+                 (catch Exception e
+                   e))]
+    (when (stopped? e)
+      (throw e))
+    (record-error worker e)
+    (when (>= (swap! failures inc) max-failures)
+      (throw e))
+    (warn e (format "Job %s failed, retrying from its cursor" (:job-id job)))
     (deref stop-signal (get retry-waits (dec @failures) (peek retry-waits)) nil)
     (recur worker)))
 
@@ -360,7 +356,7 @@
     (while (not (realized? stop-signal))
       (renew-leases system)
       (take-over-lapsed-jobs system)
-      (deref stop-signal (* (config/reindexer-lease-minutes) 12000) nil))))
+      (deref stop-signal (quot (* 60000 (config/reindexer-lease-minutes)) 5) nil))))
 
 (defn stop
   "Stops the task's workers at their next batch and waits for them."

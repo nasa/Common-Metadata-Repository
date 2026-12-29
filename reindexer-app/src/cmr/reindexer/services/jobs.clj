@@ -1,7 +1,6 @@
 (ns cmr.reindexer.services.jobs
-  "Creates job records and moves them between statuses. A running job has an owner, the worker that is
-  doing it. A worker's updates fail once the job has another status or owner, which is how it learns to
-  stop."
+  "Creates job records and moves them between statuses. A running job has an owner, the worker that
+  runs it. Once the job has another status or owner, the worker's updates fail and it stops."
   (:require
    [clj-time.coerce :as c]
    [clj-time.core :as t]
@@ -52,7 +51,7 @@
   (vec (remove (set providers-done) providers-requested)))
 
 (defn- targets
-  "Returns what the job still has to reindex. Two running jobs can't share any of it."
+  "Returns the providers, the collection or the concept type the job still has to reindex."
   [{:keys [concept-type collection-id] :as job}]
   (cond
     (provider-scan? job) (set (remaining-providers job))
@@ -60,9 +59,8 @@
     :else #{concept-type}))
 
 (defn- check-overlap
-  "Throws a 409 when another running job already covers part of the job. Call it after saving the job as
-  running, so that of two jobs started at once at least one sees the other. If it throws, calls undo to
-  take that back; the job would start by itself once its lease lapsed."
+  "Throws a 409 when another running job has a target of the job. The job must already be saved as
+  running, so that two jobs started at once can't miss each other. Calls undo before throwing."
   [store {:keys [job-id] :as job} undo]
   (try
     (doseq [other (job-store/find-jobs store "running" nil)
@@ -118,7 +116,7 @@
         (if (= new-values (select-keys job (keys new-values)))
           job
           (errors/throw-service-error
-           :conflict (format "Job %s is %s; it has to be %s" job-id status
+           :conflict (format "Job %s is %s, but must be %s" job-id status
                              (string/join " or " (sort from-statuses))))))))
 
 (defn pause-job
@@ -132,8 +130,8 @@
   (change-status store job-id #{"running" "paused"} {:set (merge {:status "cancelled"} (ended-fields))}))
 
 (defn resume-job
-  "Sets a paused or failed job to running again, and returns it. It goes on from its cursor. Throws a
-  409 when it overlaps another running job."
+  "Sets a paused or failed job to running again, and returns it. Throws a 409 when it overlaps another
+  running job."
   [store job-id]
   (let [{:keys [status] :as job} (get-job store job-id)
         resumed (change-status store job-id #{"paused" "failed"}
@@ -174,7 +172,7 @@
 (defn find-lapsed-jobs
   "Returns the running jobs whose owners stopped renewing their lease."
   [store]
-  ;; Jobs the Python reindexer left running have no owner. They mustn't start by themselves.
+  ;; Jobs without an owner weren't started by this app.
   (filter (every-pred :owner lease-lapsed?) (job-store/find-jobs store "running" nil)))
 
 (defn claim-job
@@ -185,7 +183,7 @@
                         {:set {:owner (new-owner) :last-heartbeat (now)}}))
 
 (defn describe-job
-  "Returns the job with the fields worked out for the API."
+  "Returns the job with the computed fields of the API."
   [{:keys [status started-at completed-at last-heartbeat total-dispatched active-ms] :as job}]
   (util/remove-nil-keys
    (merge (dissoc job :ttl :active-ms)

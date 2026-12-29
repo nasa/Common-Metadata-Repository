@@ -84,5 +84,6 @@
                                     (not= 409 status)
                                     (not= 404 status))))
                            (:items response))]
-      (when bad-errors
+      ;; A response without items means that the request itself failed.
+      (when (or bad-errors (not (:items response)))
         (errors/internal-error! (format "Bulk indexing failed with response %s" response))))))

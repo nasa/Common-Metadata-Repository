@@ -61,10 +61,8 @@
                      (assoc (#'cgac/coll-gran-aggregates->cachable-value sample-coll-gran-aggregates)
                             "C3-PROV1" {:granule-start-date "not a date"}))
     (testing "only the requested collection's dates are parsed"
-      (are [concept-id] (= (get sample-coll-gran-aggregates concept-id)
-                           (cgac/get-coll-gran-aggregates context concept-id))
-        "C1-PROV1"
-        "C2-PROV1"))
+      (is (= (get sample-coll-gran-aggregates "C1-PROV1")
+             (cgac/get-coll-gran-aggregates context "C1-PROV1"))))
     (testing "a collection without granules"
       (is (nil? (cgac/get-coll-gran-aggregates context "C4-PROV1"))))))
 

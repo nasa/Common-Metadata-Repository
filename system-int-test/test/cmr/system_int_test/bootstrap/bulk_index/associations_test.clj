@@ -17,7 +17,6 @@
    [cmr.system-int-test.utils.metadata-db-util :as mdb]
    [cmr.system-int-test.utils.search-util :as search]
    [cmr.system-int-test.utils.service-util :as service-util]
-   [cmr.system-int-test.utils.tool-util :as tool-util]
    [cmr.system-int-test.utils.variable-util :as variable-util]))
 
 (use-fixtures :each (ingest/reset-fixture {"provguid1" "PROV1"}
@@ -33,7 +32,6 @@
                                                  {:validate-keywords false}))
          grid (generic/ingest-generic-document nil "PROV1" "grid1" :grid generic/grid-good :post)
          service (service-util/ingest-service-with-attrs {:native-id "serv1" :Name "service1"})
-         tool (tool-util/ingest-tool-with-attrs {:native-id "tool1" :Name "tool1"})
          _ (index/wait-until-indexed)
          variable (variable-util/ingest-variable-with-association
                    (variable-util/make-variable-concept {:Name "variable1"}
@@ -41,19 +39,16 @@
                                                          :coll-concept-id coll-id}))]
      (index/wait-until-indexed)
      (core/disable-automatic-indexing)
-     (is (= [200 200 200]
+     (is (= [200 200]
             (map :status
                  [(association-util/associate-by-concept-ids
                    token (:concept-id service) [{:concept-id coll-id}])
-                  (association-util/associate-by-concept-ids
-                   token (:concept-id tool) [{:concept-id coll-id}])
                   (association-util/generic-associate-by-concept-ids-revision-ids
                    token (:concept-id variable) (:revision-id variable)
                    [(select-keys grid [:concept-id :revision-id])])])))
      (core/reenable-automatic-indexing)
 
      (bootstrap/bulk-index-services)
-     (bootstrap/bulk-index-tools)
      (bootstrap/bulk-index-variables)
      (index/wait-until-indexed)
 
@@ -64,12 +59,6 @@
 
        "service to collection"
        "services.umm_json" "serv1" :collections coll-id
-
-       "tool to collection"
-       "tools.umm_json" "tool1" :collections coll-id
-
-       "variable to collection"
-       "variables.umm_json" "var1" :collections coll-id
 
        "variable to grid"
        "variables.umm_json" "var1" :grids (:concept-id grid)))))

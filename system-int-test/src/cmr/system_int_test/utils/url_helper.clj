@@ -516,11 +516,6 @@
   [path]
   (str (URL. (bootstrap-root) path)))
 
-(defn reindexer-url
-  "Returns a URL for a path in the reindexer application."
-  [path]
-  (format "http://localhost:%s/%s" (transmit-config/reindexer-port) path))
-
 (defn- rebalance-collection-url
   [concept-id]
   (format "http://localhost:%s/rebalancing_collections/%s" (transmit-config/bootstrap-port) concept-id))
@@ -769,6 +764,15 @@
   "URL to reindex tags."
   []
   (format "http://localhost:%s/reindex-tags" (transmit-config/indexer-port)))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Reindexer URLs
+
+(defn reindexer-url
+  "Returns a URL for a path in the reindexer application."
+  [path]
+  (format "http://localhost:%s/%s" (transmit-config/reindexer-port) path))
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Virtual Product URLs
 

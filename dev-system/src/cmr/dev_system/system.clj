@@ -252,8 +252,8 @@
 
 #_{:clj-kondo/ignore [:unresolved-var]}
 (defn create-reindexer-app
-  "Create an instance of the reindexer application, or nil with the in-memory database, which its
-  scan SQL can't read."
+  "Create an instance of the reindexer application. Returns nil with the in-memory database, because
+  the reindexer needs Oracle."
   [db-component]
   (when-not db-component
     ;; The replicas of a single node cluster are never assigned, so it stays yellow.

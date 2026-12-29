@@ -28,14 +28,13 @@
 
 (declare reindexer-rate-per-minute)
 (defconfig reindexer-rate-per-minute
-  "Most concepts a task indexes per minute, over all its jobs. The default is just above the fastest
-  rate measured in the workload environment."
+  "Maximum number of concepts a task indexes per minute, over all its jobs."
   {:default 200000
    :type Long})
 
 (declare reindexer-lease-minutes)
 (defconfig reindexer-lease-minutes
-  "Age at which a running job's heartbeat counts as abandoned, so another task takes the job over."
+  "Minutes without a heartbeat after which another task takes over a running job."
   {:default 5
    :type Long})
 

@@ -3,7 +3,7 @@
 
 (defn create-throttle
   [rate-per-minute]
-  ;; :owed is how many concepts were let through that the rate hasn't made up for yet.
+  ;; :owed is the number of concepts let through that the rate doesn't cover yet.
   (atom {:rate-per-minute rate-per-minute
          :owed 0.0
          :updated-at 0}))
@@ -13,7 +13,7 @@
   (:rate-per-minute @throttle))
 
 (defn- settle
-  "Works out what is still owed now."
+  "Reduces what is owed by the time that has passed."
   [{:keys [rate-per-minute owed updated-at] :as state} now-ms]
   (assoc state
          :updated-at now-ms
@@ -25,8 +25,8 @@
   (swap! throttle #(assoc (settle % now-ms) :rate-per-minute rate-per-minute)))
 
 (defn request
-  "Lets n concepts through and returns 0 if nothing is owed. Otherwise returns the milliseconds until
-  it can."
+  "Returns 0 and counts n concepts against the rate if nothing is owed. Otherwise returns the
+  milliseconds to wait before asking again."
   [throttle n now-ms]
   (let [[before _] (swap-vals! throttle (fn [state]
                                           (let [{:keys [owed] :as settled} (settle state now-ms)]

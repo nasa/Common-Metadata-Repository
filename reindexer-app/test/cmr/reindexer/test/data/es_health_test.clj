@@ -4,7 +4,10 @@
    [cmr.reindexer.config :as config]
    [cmr.reindexer.data.es-health :as es-health]))
 
-(deftest allow-yellow-test
-  (with-redefs [config/reindexer-allow-yellow-elastic (constantly true)]
-    (is (es-health/ready? {:collections "green" :granules "yellow"}))
-    (is (not (es-health/ready? {:collections "green" :granules "red"})))))
+(deftest ready-test
+  (let [yellow {:collections "green" :granules "yellow"}
+        red {:collections "green" :granules "red"}]
+    (is (not (es-health/ready? yellow)))
+    (with-redefs [config/reindexer-allow-yellow-elastic (constantly true)]
+      (is (es-health/ready? yellow))
+      (is (not (es-health/ready? red))))))

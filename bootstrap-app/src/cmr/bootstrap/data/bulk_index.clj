@@ -48,13 +48,12 @@
   [:variable :service :tool :subscription])
 
 (def ^:private concept-types-versioned-by-association
-  "Concept types whose elastic version is the highest transaction id of the concept and its
-  associations."
+  "Concept types whose elastic version can come from an association instead of the concept."
   #{:collection :variable :service :tool})
 
 (defn- remove-superseded-revisions
-  "Removes the revisions that aren't the latest of their concept from the batches. The associations
-  can give an old revision the same elastic version as the latest one, which it would then replace."
+  "Keeps only the latest revision of each concept in the batches. An association can give an old
+  revision the same elastic version as the latest one, so the old one could overwrite it."
   [db provider concept-type concept-batches]
   (if (contains? concept-types-versioned-by-association concept-type)
     (->> concept-batches

@@ -255,5 +255,5 @@
                                   coll-gran-aggregate-cache-key
                                   (fn [] (coll-gran-aggregates->cachable-value
                                           (fetch-coll-gran-aggregates context))))]
-    ;; Not the whole map: it has every collection with granules, and this runs for each one indexed.
+    ;; Parses only this collection's dates, because the map has every collection with granules.
     (some-> (get cached-value concept-id) cached-value->coll-gran-aggregate)))

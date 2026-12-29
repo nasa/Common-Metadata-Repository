@@ -294,8 +294,8 @@
                          {:accept :json})))))
 
 (defn bulk
-  "Performs a bulk operation. When the request fails as a whole, returns its :status, and the response
-  body as the :error."
+  "Performs a bulk operation. When the request itself fails, returns its :status and the response body
+  as the :error."
   ([conn operations] (bulk conn operations nil))
   ([conn operations params]
    (when (seq operations)

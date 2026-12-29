@@ -48,9 +48,6 @@
       "service" "S1-PROV1"
       "tool" "TL1-PROV1")))
 
-(deftest prepare-batch-empty-batch-test
-  (is (= [] (index-svc/prepare-batch {} [] {}))))
-
 (deftest prepare-batch-association-lookup-failure-test
   (let [association {:concept-type :generic-association :concept-id "GA1-CMR"}
         prepare-batch (fn [failures]

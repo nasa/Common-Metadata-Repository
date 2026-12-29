@@ -35,7 +35,7 @@
     (status-response 202 job)))
 
 (defn- get-status
-  "The fields under :task are only about the task that answers."
+  "Returns the jobs and rate limit of the task that answers, and the health of both clusters."
   [{:keys [running-jobs throttle] :as system}]
   (let [health (es-health/get-health system)]
     (json-response 200 {:task {:id (.getHostName (InetAddress/getLocalHost))

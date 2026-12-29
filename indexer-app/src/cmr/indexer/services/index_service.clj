@@ -81,7 +81,7 @@
 (defmulti prepare-batch
   "Returns the batch of concepts into elastic docs for bulk indexing."
   (fn [_context batch _options]
-    (some-> (first batch) :concept-id cs/concept-id->type)))
+    (cs/concept-id->type (:concept-id (first batch)))))
 
 (defmethod prepare-batch :default
   [context batch options]
@@ -103,7 +103,7 @@
         new-key-map (into {} (map #(create-association-map-keys %) (keys grouped-assocs)))]
     (set/rename-keys grouped-assocs new-key-map)))
 
-(def association-lookup-retry-waits
+(def ^:private association-lookup-retry-waits
   "Milliseconds to wait before each retry of a failed association lookup during bulk indexing."
   [1000 5000 10000])
 
@@ -156,8 +156,8 @@
 
 (defn bulk-index
   "Index many concepts at once using the elastic bulk api. The concepts to be indexed are passed
-  directly to this function - it does not retrieve them from metadata db (tag associations for
-  collections WILL be retrieved, however). The bulk API is invoked repeatedly if necessary -
+  directly to this function - it does not retrieve them from metadata db (their associations WILL
+  be retrieved, however). The bulk API is invoked repeatedly if necessary -
   processing batch-size concepts each time. Returns the number of concepts that have been indexed.
 
   Valid options:

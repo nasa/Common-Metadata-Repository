@@ -5,7 +5,7 @@
 
 (deftest request-test
   (let [throttle (throttle/create-throttle 600)]
-    (testing "a batch goes through at once, and the next one waits until the rate has made up for it"
+    (testing "a batch goes through at once, and the next one waits until the rate covers it"
       (is (= 0 (throttle/request throttle 100 0)))
       (is (= 10000 (throttle/request throttle 100 0)))
       (is (= 4000 (throttle/request throttle 100 6000)))

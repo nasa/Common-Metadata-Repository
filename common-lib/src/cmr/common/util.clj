@@ -629,7 +629,6 @@
   "Convert a string to an array of compressed bytes"
   [input]
   (let [output (ByteArrayOutputStream.)]
-    ;; Closed, because otherwise its native memory is held until it is garbage collected.
     (with-open [gzip (GZIPOutputStream. output)]
       (io/copy input gzip))
     (.toByteArray output)))

@@ -2,6 +2,7 @@
   "Finds the concepts to reindex, one window or page at a time."
   (:require
    [clojure.string :as string]
+   [cmr.common.concepts :as concepts]
    [cmr.metadata-db.data.oracle.concept-tables :as tables]
    [cmr.oracle.sql-utils :as su]))
 
@@ -49,8 +50,8 @@
     (mapv :concept_id (su/query db [sql start-id end-id]))))
 
 (defn- find-page
-  "Runs the query for a page's concept ids, then the one for the concepts between start-after and the
-  last of them. Returns those :concept-ids and the :last-id, or nil after the last page."
+  "Runs page-query to find where the page ends, then concepts-query for its concepts. Returns the
+  :concept-ids and the :last-id, or nil after the last page."
   [db page-query concepts-query]
   (when-let [last-id (:concept_id (last (su/query db page-query)))]
     {:last-id last-id
@@ -78,22 +79,16 @@
               last-id]
              after-params)))))
 
-(def ^:private concept-type->id-pattern
-  "Generic concepts share a table. Their concept id prefix is indexed; the schema column isn't."
-  {:data-quality-summary "DQS%"
-   :order-option "OO%"
-   :grid "GRD%"
-   :citation "CIT%"
-   :visualization "VIS%"})
-
 (defn find-concepts
-  "Returns a page of the concepts of a type that weren't deleted before the given date. The provider is
-  only needed for collections, which have a table for each one."
+  "Returns a page of the concepts of a type that existed at the given date. The provider is only
+  needed for collections."
   [db provider concept-type start-after page-size before]
   (let [table (table-name provider concept-type)
-        id-pattern (concept-type->id-pattern concept-type)
         conditions (remove nil? [(when start-after ["concept_id > ?" start-after])
-                                 (when id-pattern ["concept_id LIKE ?" id-pattern])
+                                 ;; Generic types share a table. Its schema column isn't indexed.
+                                 (when (concepts/generic-concept? concept-type)
+                                   ["concept_id LIKE ?"
+                                    (str (concepts/concept-type->concept-prefix concept-type) "%")])
                                  ;; Small providers share one table.
                                  (when (:small provider) ["provider_id = ?" (:provider-id provider)])])
         where-clause (fn [conditions]

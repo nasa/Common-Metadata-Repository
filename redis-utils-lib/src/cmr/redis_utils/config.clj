@@ -84,8 +84,7 @@
 
 (declare redis-pool-max-wait-ms)
 (defconfig redis-pool-max-wait-ms
-  "How long to wait for a free connection from the pool in ms. -1 waits forever, even after Redis comes
-  back from an outage: only another caller returning a connection wakes the waiting threads."
+  "How long to wait for a free connection from the pool in ms. -1 waits forever."
   {:default -1 :type Long})
 
 (defn redis-conn-opts

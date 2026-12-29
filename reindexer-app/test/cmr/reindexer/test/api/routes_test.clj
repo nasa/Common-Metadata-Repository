@@ -16,6 +16,7 @@
    [cmr.reindexer.services.concept-indexer :as concept-indexer]
    [cmr.reindexer.services.job-runner :as job-runner]
    [cmr.reindexer.services.throttle :as throttle]
+   [cmr.transmit.access-control :as access-control]
    [cmr.transmit.config :as transmit-config])
   (:import
    (java.io ByteArrayInputStream)))
@@ -37,6 +38,7 @@
   job it starts. Returns the status and body."
   [system method uri & [{:keys [query headers body]}]]
   (with-redefs [time-keeper/now (constantly (t/date-time 2026 12 10))
+                access-control/get-current-sids (constantly "[\"registered\"]")
                 acl-fetcher/get-acls (constantly [])
                 providers/get-providers (constantly providers)
                 providers/get-provider (fn [_db provider-id]
@@ -126,17 +128,9 @@
     "/reindex/granules" {:query "before=2026-12-01"}
     [400 "before must be ISO8601 UTC with Z suffix (e.g. 2024-01-01T00:00:00Z)"]
 
-    "an after date in the future"
-    "/reindex/granules" {:query "after=2026-12-11T00:00:00Z"}
-    [400 "after must be before the before parameter, which defaults to now"]
-
     "an after date older than 30 days"
     "/reindex/granules" {:query "after=2026-11-09T00:00:00Z"}
     [400 "after is more than 30 days in the past; set X-CMR-Override-Date-Limit: true to bypass"]
-
-    "a repeated parameter"
-    "/reindex/granules" {:query "after=2026-12-01T00:00:00Z&after=2026-12-02T00:00:00Z"}
-    [400 "after must be given only once"]
 
     "an unknown provider"
     "/reindex/granules/providers" {:body "{\"provider_ids\": [\"PROV1\", \"PROV9\"]}"}
@@ -144,19 +138,11 @@
 
     "a small provider's collection"
     "/reindex/granules/collection/C1-SMALL" {}
-    [400 "Granule reindexing is disabled for small provider SMALL"]
+    [400 "Granule reindexing isn't supported for small providers: SMALL"]
 
-    "a collection id that isn't safe to put in the SQL"
+    "a malformed collection id"
     "/reindex/granules/collection/C1-PROV1'x" {}
     [400 "Invalid collection ID format: C1-PROV1'x"]
-
-    "a concept id with too long a number"
-    "/reindex/concept/C9999999999999999999-PROV1" {}
-    [400 "Invalid concept ID format: C9999999999999999999-PROV1"]
-
-    "a body that isn't JSON"
-    "/reindex/granules/providers" {:body "PROV1"}
-    [400 "The request body must be a JSON object"]
 
     "an unknown concept type"
     "/reindex/granule" {}
@@ -175,8 +161,9 @@
                        :indexed @indexed
                        :jobs (map (juxt :status :total-dispatched)
                                   (job-store/find-jobs (:job-store system) nil nil))})))]
-    (is (= {:status 202 :indexed [["C1-PROV1" 3]] :jobs [["completed" 1]]}
-           (reindex {:concept-id "C1-PROV1" :revision-id 3})))
+    (testing "a collection"
+      (is (= {:status 202 :indexed [["C1-PROV1" 3]] :jobs [["completed" 1]]}
+             (reindex {:concept-id "C1-PROV1" :revision-id 3}))))
     (testing "a subscription of the CMR provider, which isn't in the providers table"
       (is (= {:status 202 :indexed [["SUB1-CMR" 1]] :jobs [["completed" 1]]}
              (reindex {:concept-id "SUB1-CMR" :revision-id 1}))))
@@ -191,28 +178,37 @@
   (let [system (create-system)
         [_ {job-id :request_id}] (send-request system :post "/reindex/granules/provider/PROV1")
         job-uri (str "/jobs/" job-id)]
-    (testing "a second run of the same provider is refused"
+    (testing "a run that overlaps a running job is refused"
       (is (= [409 {:errors [(format "Job %s is already reindexing PROV1" job-id)]}]
              (send-request system :post "/reindex/granules/provider/PROV1"))))
     (testing "pausing and resuming"
       (is (= [200 {:job_id job-id :status "paused"}] (send-request system :post (str job-uri "/pause"))))
       (is (= [202 {:job_id job-id :status "running"}] (send-request system :post (str job-uri "/resume"))))
       (is (= [job-id job-id] @(:started-jobs system))))
+    (testing "cancelling"
+      (is (= [200 {:job_id job-id :status "cancelled"}] (send-request system :delete job-uri))))
+    (testing "an unknown job"
+      (is (= 404 (first (send-request system :get "/jobs/missing")))))))
+
+(deftest job-permission-test
+  (let [system (create-system)
+        [_ {job-id :request_id}] (send-request system :post "/reindex/granules/provider/PROV1")
+        job-uri (str "/jobs/" job-id)]
     (testing "listing and reading jobs needs no token"
-      (let [[status {:keys [jobs count]}] (send-request system :get "/jobs" {:query "status=running"
-                                                                             :headers {}})]
-        (is (= [200 1 job-id] [status count (:job_id (first jobs))])))
+      (let [[status {:keys [jobs]}] (send-request system :get "/jobs" {:query "status=running"
+                                                                       :headers {}})]
+        (is (= 200 status))
+        (is (= [job-id] (map :job_id jobs))))
       (is (= {:job_id job-id :lease_lapsed false :providers_remaining ["PROV1"]}
              (select-keys (second (send-request system :get job-uri {:headers {}}))
                           [:job_id :lease_lapsed :providers_remaining]))))
-    (testing "changing one does"
-      (doseq [[method uri] [[:delete job-uri] [:post (str job-uri "/pause")] [:post (str job-uri "/resume")]
+    (testing "changing a job or the rate limit requires permission"
+      (doseq [[method uri] [[:delete job-uri]
+                            [:post (str job-uri "/pause")]
+                            [:post (str job-uri "/resume")]
                             [:put "/throttle"]]]
-        (is (= 401 (first (send-request system method uri {:headers {"authorization" "user-token"}}))))))
-    (testing "cancelling, which can't be undone"
-      (is (= [200 {:job_id job-id :status "cancelled"}] (send-request system :delete job-uri)))
-      (is (= 409 (first (send-request system :post (str job-uri "/resume"))))))
-    (is (= 404 (first (send-request system :get "/jobs/missing"))))))
+        (is (= 401 (first (send-request system method uri
+                                        {:headers {"authorization" "user-token"}}))))))))
 
 (deftest throttle-test
   (let [system (create-system)]

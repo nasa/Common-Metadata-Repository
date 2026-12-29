@@ -25,7 +25,7 @@
   2000)
 
 (def ^:private write-retry-waits
-  "Milliseconds to wait before each retry of documents Elasticsearch had no room for."
+  "Milliseconds to wait before each retry of documents that failed temporarily."
   [1000 5000 15000])
 
 (defn- tombstone->deleted-granule-doc
@@ -38,11 +38,11 @@
          :version_type "external_gte"))
 
 (defn with-fresh-caches
-  "Returns the system with fresh copies of what the embedded indexer caches for documents of the concept
-  type and never updates itself."
+  "Prepares the embedded indexer's caches for the concept type and returns the system: an empty parent
+  collection cache for granules, refreshed usage metrics for collections."
   [system concept-type]
   (case concept-type
-    ;; Not one cache for all jobs: parallel scans would keep making it repeat each other's lookups.
+    ;; The in-memory cache does its lookups inside a swap!, so jobs sharing one would repeat them.
     :granule (assoc-in system [:embedded-systems :indexer :caches granule/parent-collection-cache-key]
                        (mem-cache/create-in-memory-cache
                         :lru {} {:threshold parent-collection-cache-size}))
@@ -61,22 +61,25 @@
         (get-value cache-key field)))))
 
 (defn- convert
-  "Returns the documents of the concepts, and the concepts that can't be converted."
+  "Returns the :docs of the concepts, and as :unconverted the concepts that couldn't be converted."
   [context concepts]
-  (let [unconverted (atom [])
-        ;; Each lookup in these reads the whole list of a keyword scheme from Redis.
-        context (reduce #(update-in %1 [:system :caches %2] read-once)
-                        context
-                        [kms-lookup/kms-short-name-cache-key kms-lookup/kms-umm-c-cache-key])
-        docs (index-service/prepare-batch context concepts {:on-error #(swap! unconverted conj %)})]
-    [docs @unconverted]))
+  (if (empty? concepts)
+    {:docs [] :unconverted []}
+    (let [unconverted (atom [])
+          ;; Each lookup in these reads the whole list of a keyword scheme from Redis.
+          context (reduce #(update-in %1 [:system :caches %2] read-once)
+                          context
+                          [kms-lookup/kms-short-name-cache-key kms-lookup/kms-umm-c-cache-key])
+          docs (index-service/prepare-batch context concepts {:on-error #(swap! unconverted conj %)})]
+      {:docs docs :unconverted @unconverted})))
 
 (defn- check-lookups
-  "Throws while something that converting needs is down, so good concepts aren't given up as bad ones."
+  "Throws if a service that conversion depends on is down, so that the job retries the concepts instead
+  of counting them as failed."
   [context concept-type unconverted]
   (when-let [{:keys [concept-id]} (first unconverted)]
     (metadata-db/get-latest-concept context concept-id false)
-    ;; Not redis/healthy?, which also needs a Redis that isn't used here.
+    ;; redis/healthy? also checks the collection metadata cache, which isn't used here.
     (when-not (redis/reachable? (redis-config/redis-read-conn-opts))
       (throw (Exception. "Redis is down")))
     (index-set/get-concept-type-index-names context)
@@ -84,19 +87,23 @@
       (acl-fetcher/get-acls context [:catalog-item]))))
 
 (defn- convert-with-retry
+  "Like convert, but tries again to convert the concepts that failed."
   [context concept-type concepts]
-  (let [[docs unconverted] (convert context concepts)
-        _ (check-lookups context concept-type unconverted)
+  (let [{:keys [docs unconverted] :as converted} (convert context concepts)]
+    (if (empty? unconverted)
+      converted
+      (do
+        (check-lookups context concept-type unconverted)
         ;; While Redis is down some collections convert, but without their KMS fields.
-        [good-docs to-retry] (if (and (= :collection concept-type) (seq unconverted))
-                               [[] concepts]
-                               [docs unconverted])
-        [retried-docs still-unconverted] (convert context to-retry)]
-    (check-lookups context concept-type still-unconverted)
-    [(concat good-docs retried-docs) still-unconverted]))
+        (let [retry-all? (= :collection concept-type)
+              retried (convert context (if retry-all? concepts unconverted))]
+          (check-lookups context concept-type (:unconverted retried))
+          (if retry-all?
+            retried
+            (update retried :docs #(concat docs %))))))))
 
 (defn- find-superseded
-  "Returns the ids of the concepts whose latest revision is no longer the one that was loaded."
+  "Returns the ids of the concepts that have changed since they were loaded."
   [db concept-type provider concepts]
   (let [id->revision-id (into {} (concepts/get-latest-concept-id-revision-id-tuples
                                   db concept-type provider (map :concept-id concepts)))]
@@ -134,37 +141,36 @@
 
 (defn index-concepts
   "Indexes the latest revisions of the given concepts, which must be of one type and provider. Returns
-  the number of concepts loaded, missing from the database and expired, the number of failures and
-  of conflicts, concepts with a newer revision, and the milliseconds spent on each step."
+  the number of concepts by outcome and the milliseconds spent on each step."
   [{:keys [db embedded-systems] :as system} concept-type provider concept-ids]
-  (let [context {:system (:indexer embedded-systems)}
+  (let [granules? (= :granule concept-type)
+        context {:system (:indexer embedded-systems)}
+        ;; Elasticsearch keeps the version of a deleted document only briefly, so indexing an older
+        ;; revision than the latest could restore the document.
         [load-ms concepts] (util/time-execution
-                            ;; Not the scanned revisions: Elasticsearch forgets the versions of
-                            ;; deleted documents, so an older revision could bring one back.
                             (doall (concepts/get-latest-concepts db concept-type provider concept-ids)))
-        [convert-ms [concept-docs unconverted]] (util/time-execution
+        [convert-ms {:keys [docs unconverted]}] (util/time-execution
                                                  (convert-with-retry context concept-type concepts))
         ;; Associations are read after the concept and count towards its document's version, so an old
-        ;; revision can get a version as high as that of a newer one. Granules don't have that problem.
-        superseded (if (= :granule concept-type)
-                     #{}
-                     (find-superseded db concept-type provider concepts))
-        [superseded-docs current-docs] ((juxt filter remove) (comp superseded :_id) concept-docs)
-        docs (into (vec current-docs)
-                   (map tombstone->deleted-granule-doc)
-                   (when (= :granule concept-type)
-                     (filter :deleted concepts)))
+        ;; revision can get a version as high as that of a newer one. This can't happen to granules.
+        superseded-ids (if granules?
+                         #{}
+                         (find-superseded db concept-type provider concepts))
+        current-docs (remove (comp superseded-ids :_id) docs)
+        deleted-granule-docs (when granules?
+                               (map tombstone->deleted-granule-doc (filter :deleted concepts)))
         [write-ms {:keys [failures conflicts]}] (util/time-execution
-                                                 (write system context docs
-                                                        (if (= :granule concept-type)
+                                                 (write system context
+                                                        (concat current-docs deleted-granule-docs)
+                                                        (if granules?
                                                           es-config/gran-elastic-name
                                                           es-config/elastic-name)))]
     {:loaded (count concepts)
      :missing (- (count concept-ids) (count concepts))
      ;; The indexer makes no doc for a concept whose delete time has passed.
-     :expired (- (count concepts) (count unconverted) (count (distinct (map :_id concept-docs))))
+     :expired (- (count concepts) (count unconverted) (count (distinct (map :_id docs))))
      :failed (+ (count unconverted) failures)
-     :conflicts (+ conflicts (count superseded-docs))
+     :conflicts (+ conflicts (- (count docs) (count current-docs)))
      :load-ms load-ms
      :convert-ms convert-ms
      :write-ms write-ms}))

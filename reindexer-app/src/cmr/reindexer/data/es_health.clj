@@ -42,7 +42,7 @@
   (every? #{"green"} (vals health)))
 
 (defn ready?
-  "Whether the clusters are healthy enough to index."
+  "Returns true if the clusters are healthy enough to index."
   [health]
   (or (green? health)
       (and (config/reindexer-allow-yellow-elastic)

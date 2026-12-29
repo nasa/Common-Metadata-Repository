@@ -4,6 +4,8 @@
   :parent-project {:path "../project.clj"
                    :inherit [:managed-dependencies]}
   :dependencies [[cheshire :exclusions [com.fasterxml.jackson.core/jackson-core]]
+                 [clj-http]
+                 [clj-time]
                  [com.fasterxml.jackson.core/jackson-core]
                  [compojure :exclusions [commons-fileupload]]
                  [nasa-cmr/cmr-acl-lib "0.1.0-SNAPSHOT"]

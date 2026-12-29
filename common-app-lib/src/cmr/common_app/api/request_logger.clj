@@ -41,13 +41,15 @@
 
 (def ^:private token-headers
   "Request headers that can hold a token."
-  ["authorization" "echo-token" "cookie"])
+  #{"authorization" "echo-token" "cookie"})
 
 (defn- scrub-headers
   "Masks the token headers, and scrubs the URLs in the other headers, such as referer."
   [headers]
-  (merge (update-vals headers util/scrub-url-tokens)
-         (zipmap (filter #(contains? headers %) token-headers) (repeat "*****"))))
+  (into {} (for [[header value] headers]
+             [header (if (token-headers header)
+                       "*****"
+                       (util/scrub-url-tokens value))])))
 
 (defn- scrub-token-from-map
   "Scrub out a token keyed at field-name from a map"

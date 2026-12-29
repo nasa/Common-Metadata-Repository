@@ -8,6 +8,7 @@
    [cmr.common.date-time-parser :as date-time-parser]
    [cmr.common.services.errors :as errors]
    [cmr.common.time-keeper :as time-keeper]
+   [cmr.common.util :as util]
    [cmr.indexer.services.index-service :as index-service]
    [cmr.metadata-db.data.concepts :as concepts]
    [cmr.metadata-db.data.providers :as providers]
@@ -23,7 +24,7 @@
   30)
 
 (defn- parse-date
-  "Dates are written into the scan SQL, so only the exact format is accepted."
+  "Returns the parsed date. Throws a 400 unless it has the exact format the scan SQL expects."
   [param-name value]
   (when value
     (or (when (re-matches #"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z" value)
@@ -43,7 +44,8 @@
         after-date (parse-date "after" after)
         before-date (parse-date "before" before)]
     (when (and after-date (not (t/before? after-date before-date)))
-      (bad-request "after must be before the before parameter, which defaults to now"))
+      (bad-request (str "The after date must be earlier than the before date, "
+                        "which defaults to the current time")))
     (when (and after-date
                (not override-date-limit?)
                (t/before? after-date (t/minus now (t/days max-days-in-past))))
@@ -53,20 +55,20 @@
     {:after after :before before}))
 
 (defn- check-granule-providers
-  "Throws a 400 when the granules of any of the providers can't be reindexed. They can't for small
-  providers, which share a table that isn't paged efficiently by provider."
+  "Throws a 400 for unknown providers and for small ones, whose granules share a table that can't be
+  scanned efficiently by provider."
   [db provider-ids]
-  (let [id->provider (into {} (map (juxt :provider-id identity)) (providers/get-providers db))]
+  (let [id->provider (util/map-by :provider-id (providers/get-providers db))]
     (when-let [unknown (seq (remove id->provider provider-ids))]
       (bad-request (str "Unknown provider ID: " (string/join ", " unknown))))
     (when-let [small (seq (filter (comp :small id->provider) provider-ids))]
-      (bad-request (str "Granule reindexing is disabled for small provider "
+      (bad-request (str "Granule reindexing isn't supported for small providers: "
                         (string/join ", " small))))))
 
 (defn- source-url
-  "Returns the URL for the job record, which anyone can read, so without the token it may have.
-  util/scrub-url-tokens keeps part of a token."
+  "Returns the request's URL for the job record, without the value of a token parameter."
   [{:keys [uri query-string]}]
+  ;; util/scrub-url-tokens isn't used because it keeps part of the token.
   (cond-> uri
     query-string (str "?" (string/replace query-string #"(?i)(^|&)token=[^&]*" "$1token=XXX"))))
 
@@ -129,7 +131,7 @@
   (start-job system request
              {:concept-type concept-type
               :before (jobs/format-time (time-keeper/now))
-              ;; Collections have a table for each provider.
+              ;; Collections are scanned provider by provider.
               :providers-requested (when (= "collections" concept-type)
                                      (sort (map :provider-id (providers/get-providers db))))}
              (format "Reindex started for concept type %s" concept-type)))
@@ -146,7 +148,7 @@
   (let [{:keys [concept-type provider-id]} (common-concepts/parse-concept-id concept-id)]
     (when-let [provider (cond
                           (#{:collection :granule} concept-type) (providers/get-provider db provider-id)
-                          ;; Not looked up: the CMR provider, which some of these have, isn't a real one.
+                          ;; Some of these belong to the CMR provider, which isn't in the providers table.
                           (single-concept-types concept-type) {:provider-id provider-id})]
       (let [{:keys [revision-id deleted]} (first (concepts/get-latest-concepts
                                                   db concept-type provider [concept-id]))]
@@ -154,9 +156,9 @@
           revision-id)))))
 
 (defn- reindex-concept
-  "Indexes one concept during the request, the way the indexer does after an ingest."
+  "Indexes the latest revision of a concept during the request."
   [{:keys [db job-store] :as system} request concept-id]
-  ;; A longer number can't be parsed. Finding the concept checks the rest of the id.
+  ;; A longer number may not fit in a long. parse-concept-id checks the rest of the id.
   (when-not (re-matches #"\D+\d{1,18}-.+" concept-id)
     (bad-request (format "Invalid concept ID format: %s" concept-id)))
   (let [revision-id (or (find-live-revision-id db concept-id)
