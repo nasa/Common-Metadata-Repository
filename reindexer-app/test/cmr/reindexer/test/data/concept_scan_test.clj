@@ -1,7 +1,6 @@
 (ns cmr.reindexer.test.data.concept-scan-test
   "The queries themselves are covered by the system integration tests, which run them on Oracle."
   (:require
-   [clojure.string :as string]
    [clojure.test :refer [deftest is testing]]
    [cmr.oracle.sql-utils :as su]
    [cmr.reindexer.data.concept-scan :as concept-scan]))
@@ -20,10 +19,11 @@
                                                [{:id 42M}])]
                         (is (= 42 (concept-scan/find-next-id nil provider 7 date-range))))
                       @sql))]
-    (testing "a dated probe looks for granules in the date range"
-      (is (string/includes? (probe-sql date-range) "REVISION_DATE <=")))
+    (testing "a dated probe can use the index on deleted and revision date"
+      (is (re-find #"deleted IN \(0, 1\) AND REVISION_DATE >= .* AND REVISION_DATE <= "
+                   (probe-sql date-range))))
     (testing "an undated probe ignores before and stays a primary key lookup"
-      (is (not (string/includes? (probe-sql (dissoc date-range :after)) "REVISION_DATE"))))))
+      (is (not (re-find #"deleted|REVISION_DATE" (probe-sql (dissoc date-range :after))))))))
 
 (deftest find-collection-granules-test
   (let [find-page (fn [& query-results]

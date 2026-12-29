@@ -34,17 +34,21 @@
 (defn find-next-id
   "Returns the smallest granule id >= min-id revised within the date range, or nil."
   [db provider min-id {:keys [after] :as date-range}]
-  ;; Without after, :before is dropped so the probe stays a single primary key lookup.
   (let [sql (format "SELECT MIN(id) AS id FROM %s WHERE id >= ? %s"
                     (table-name provider :granule)
-                    (if after (date-clauses date-range) ""))]
+                    (if after
+                      ;; deleted IN (0, 1) is always true, but it lets Oracle use the index on
+                      ;; (deleted, revision_date) instead of reading whole indexes.
+                      (str "AND deleted IN (0, 1) " (date-clauses date-range))
+                      ;; :before is dropped so the probe stays a single primary key lookup.
+                      ""))]
     (some-> (su/query db [sql min-id]) first :id long)))
 
 (defn find-granules-in-window
   "Returns the concept id of every granule revision, tombstones included, with an id in
   [start-id, end-id) and revised within the date range."
   [db provider start-id end-id date-range]
-  (let [sql (format "SELECT concept_id, revision_id FROM %s WHERE id >= ? AND id < ? %s"
+  (let [sql (format "SELECT concept_id FROM %s WHERE id >= ? AND id < ? %s"
                     (table-name provider :granule)
                     (date-clauses date-range))]
     (mapv :concept_id (su/query db [sql start-id end-id]))))
@@ -58,8 +62,8 @@
      :concept-ids (mapv :concept_id (su/query db (concepts-query last-id)))}))
 
 (defn find-collection-granules
-  "Returns a page of the collection's granules revised within the date range, tombstones included.
-  The dates only apply to the granules returned, so a page can be empty."
+  "Returns a page of the collection's granules: the concept id of every revision within the date
+  range, tombstones included. The dates only apply to the granules returned, so a page can be empty."
   [db provider collection-id start-after page-size date-range]
   (let [table (table-name provider :granule)
         after-clause (if start-after "AND concept_id > ?" "")
@@ -74,7 +78,7 @@
      (fn [last-id]
        ;; deleted IN (0, 1) is always true, but it lets Oracle seek the index on
        ;; (parent_collection_id, deleted, concept_id) by the page's concept ids.
-       (into [(format "SELECT concept_id, MAX(revision_id) AS revision_id, MAX(deleted) KEEP (DENSE_RANK LAST ORDER BY revision_id) AS deleted FROM %s WHERE parent_collection_id = '%s' AND deleted IN (0, 1) AND concept_id <= ? %s %s GROUP BY concept_id ORDER BY concept_id"
+       (into [(format "SELECT concept_id FROM %s WHERE parent_collection_id = '%s' AND deleted IN (0, 1) AND concept_id <= ? %s %s"
                       table collection-id after-clause (date-clauses date-range))
               last-id]
              after-params)))))
@@ -106,6 +110,6 @@
                                 [["concept_id <= ?" last-id]
                                  [(format "REVISION_DATE <= TO_TIMESTAMP_TZ(?, '%s')" timestamp-format)
                                   (oracle-timestamp before)]])]
-         (into [(format "SELECT concept_id, MAX(revision_id) AS revision_id FROM %s %s GROUP BY concept_id HAVING MAX(deleted) KEEP (DENSE_RANK LAST ORDER BY revision_id) = 0 ORDER BY concept_id"
+         (into [(format "SELECT concept_id FROM %s %s GROUP BY concept_id HAVING MAX(deleted) KEEP (DENSE_RANK LAST ORDER BY revision_id) = 0 ORDER BY concept_id"
                         table (where-clause conditions))]
                (map second conditions)))))))
