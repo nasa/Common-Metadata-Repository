@@ -125,15 +125,17 @@ A task runs up to five granule jobs at a time, and the others wait. Jobs of othe
 | `CMR_REINDEXER_JOB_TABLE` | `cmr-reindexer-jobs` | DynamoDB table of the jobs. Its hash key is the string `job_id`, and its TTL attribute is `ttl`. |
 | `CMR_REINDEXER_RATE_PER_MINUTE` | 200000 | Maximum number of concepts a task indexes per minute |
 | `CMR_REINDEXER_INDEX_BATCH_SIZE` | 500 | Concepts loaded and written at a time |
-| `CMR_MAX_BULK_OPERATIONS_PER_REQUEST` | 50 | Documents in each bulk request. Set it to the batch size; the default is much slower. |
-| `CMR_REDIS_POOL_MAX_WAIT_MS` | -1 | Set it to 3000. With the default, a job can hang after a Redis outage. |
-| `CMR_DB_CONNECTION_WAIT_TIMEOUT` | 600 | Seconds to wait for a database connection. Set it to 30, so a stuck wait is soon retried. |
-| `CMR_COLLECTION_LARGE_FILE_PROVIDERS_REINDEX_BATCH_SIZE` | 1 | Collections of `GHRSSTCWIC` and `NOAA_NCEI` indexed at a time. Set it to 20; the default uses only one CPU core. |
+| `CMR_MAX_BULK_OPERATIONS_PER_REQUEST` | 500 | Documents in each bulk request. Much slower when it is far below the batch size. |
+| `CMR_REDIS_POOL_MAX_WAIT_MS` | 3000 | Milliseconds to wait for a Redis connection. Without a limit (-1), a job can hang after a Redis outage. |
+| `CMR_DB_CONNECTION_WAIT_TIMEOUT` | 30 | Seconds to wait for a database connection before the job retries |
+| `CMR_COLLECTION_LARGE_FILE_PROVIDERS_REINDEX_BATCH_SIZE` | 20 | Collections of `GHRSSTCWIC` and `NOAA_NCEI` indexed at a time |
 | `CMR_REINDEXER_ID_RANGE_CHUNK_SIZE` | 20000 | Row ids in each window of a provider run |
 | `CMR_REINDEXER_PAGE_SIZE` | 1000 | Rows in each page of the other runs |
 | `CMR_REINDEXER_LEASE_MINUTES` | 5 | How long a running job can go without renewing its lease before another task takes it over |
 | `CMR_REINDEXER_DYNAMODB_ENDPOINT` | | URL of a local DynamoDB |
 | `CMR_REINDEXER_ALLOW_YELLOW_ELASTIC` | false | Index while a cluster is yellow. A cluster with a single node always is. |
+
+The four settings without `REINDEXER` in their name are shared with other apps, which have different defaults. dev-system uses those too.
 
 It also needs the indexer's settings for Elasticsearch, Redis and the other CMR apps, and metadata-db's for the database. Settings that shape documents, such as `CMR_APPROVED_PIPELINE_DOCUMENTS`, `CMR_ONGOING_DAYS` and `CMR_OPENSEARCH_CONSORTIUMS`, must have the same values as in the indexer.
 
