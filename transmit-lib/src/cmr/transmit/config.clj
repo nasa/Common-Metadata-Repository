@@ -94,7 +94,7 @@
 (def-app-conn-config kms {:port 2999, :relative-root-url "/kms"})
 (def-app-conn-config ordering {:port 2999, :relative-root-url "/ordering/api"})
 (def-app-conn-config metadata-db {:port 3001})
-(def-app-conn-config reindexer {:port 3007})
+(def-app-conn-config reindexer {:port 3005})
 ;; CMR open search is 3010
 (def-app-conn-config search {:port 3003})
 (def-app-conn-config urs {:port 3008})

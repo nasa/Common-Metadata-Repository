@@ -19,11 +19,11 @@ Every endpoint that starts or changes something needs a token with system-level 
 
 The concept types are `collections`, `variables`, `services`, `tools`, `subscriptions`, `generics`, `data-quality-summaries`, `order-options`, `visualizations`, `grids` and `citations`. `order-options`, `visualizations` and `citations` include the drafts of those types. A generic type that isn't in `CMR_APPROVED_PIPELINE_DOCUMENTS` gets a 404.
 
-    curl -i -XPOST -H "Authorization: XXXX" http://localhost:3007/reindex/granules/provider/PROV1
+    curl -i -XPOST -H "Authorization: XXXX" http://localhost:3005/reindex/granules/provider/PROV1
 
     curl -i -XPOST -H "Authorization: XXXX" -H "Content-Type: application/json" \
         -d '{"provider_ids": ["PROV1", "PROV2"]}' \
-        http://localhost:3007/reindex/granules/providers
+        http://localhost:3005/reindex/granules/providers
 
 The bulk endpoints return a 202. `/reindex/concept/{concept-id}` returns a 200, because it indexes the concept first. The body has the job's id:
 
@@ -98,7 +98,7 @@ Jobs are deleted 30 days after they end or are paused.
 `GET /throttle` returns the maximum number of concepts the task indexes per minute, over all its jobs. `PUT /throttle` changes it, for running jobs too:
 
     curl -i -XPUT -H "Authorization: XXXX" -H "Content-Type: application/json" \
-        -d '{"rate_per_minute": 50000}' http://localhost:3007/throttle
+        -d '{"rate_per_minute": 50000}' http://localhost:3005/throttle
 
 This only changes the task that answers, until it restarts. Set `CMR_REINDEXER_RATE_PER_MINUTE` to change it for good.
 
