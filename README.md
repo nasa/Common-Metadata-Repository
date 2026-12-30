@@ -283,6 +283,11 @@ applications, as well as several libraries and support applications.
   This maintains the lifecycle of concepts coming into the CMR
   - Main method: `cmr.ingest.runner`
 
+- [reindexer-app](reindexer-app/README.md)
+  - Reindexes concepts from the metadata database in bulk, with jobs that can be
+  paused and resumed
+  - Main method: `cmr.reindexer.runner`
+
 - [search-app](search-app/README.md)
   - Provides a public search API for concepts in the CMR
   - Main method: `cmr.search.runner`

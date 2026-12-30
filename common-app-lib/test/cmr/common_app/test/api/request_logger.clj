@@ -1,10 +1,13 @@
 (ns cmr.common-app.test.api.request-logger
   "Unit tests for the functions supporting the request-logger"
   (:require
+   [cheshire.core :as json]
+   [clojure.string :as string]
    [clojure.test :refer [deftest is testing]]
    [cmr.common-app.api.request-logger :as req-logger]
    [cmr.common.util :as util :refer [are3]]
-   [digest :as digest]))
+   [digest :as digest]
+   [taoensso.timbre :as timbre]))
 
 (deftest add-body-hashes-test
   (testing "hash headers match the digest library for multibyte text spanning chunks"
@@ -61,7 +64,35 @@
 
        "with queries"
        "http://localhost:3003/collections?keyword=fish"
-       {:query-params {"keyword" "fish"}}))))
+       {:query-params {"keyword" "fish"}}
+
+       "with a query that isn't parsed yet, and a token"
+       "http://localhost:3003/collections?keyword=fish&token=12345XXX"
+       {:query-params nil :query-string "keyword=fish&token=1234567890"}))))
+
+(deftest log-ring-request-scrubs-tokens-test
+  (let [token "abcdefghij-1234567890-klmnopqrst"
+        logged (atom nil)
+        handler (req-logger/log-ring-request (constantly {:status 200}))]
+    (timbre/with-merged-config {:appenders {:test {:enabled? true
+                                                   :fn #(reset! logged (first (:vargs %)))}}}
+      (handler (basic-request {:query-params nil
+                               :query-string (str "token=" token)
+                               :ring-start-time 0
+                               :headers {"authorization" token
+                                         "echo-token" token
+                                         "cookie" (str "session=" token)
+                                         "referer" (str "https://example.gov/?token=" token)
+                                         "client-id" "test"}})))
+    (is (not (string/includes? @logged token)))
+    (is (= {"authorization" "*****"
+            "echo-token" "*****"
+            "cookie" "*****"
+            "referer" "https://example.gov/?token=abcdefghijXXXpqrst"
+            "client-id" "test"
+            "url" "http://localhost:3003/collections?token=abcdefghijXXXpqrst"}
+           (select-keys (json/parse-string @logged)
+                        ["authorization" "echo-token" "cookie" "referer" "client-id" "url"])))))
 
 (deftest scrub-token-from-map-tests
 

@@ -56,6 +56,7 @@
                                         "indexer-app"
                                         "ingest-app"
                                         "metadata-db-app"
+                                        "reindexer-app"
                                         "search-app"
                                         "virtual-product-app"
                                         "es-spatial-plugin"
@@ -86,6 +87,7 @@
                    "ingest-app"
                    "metadata-db-app"
                    "mock-echo-app"
+                   "reindexer-app"
                    "search-app"
                    "virtual-product-app"
 

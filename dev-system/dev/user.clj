@@ -45,7 +45,7 @@
   [system level]
   (update system :apps
           (fn [app-map]
-            (u/map-values #(assoc-in % [:log :level] level) app-map))))
+            (u/map-values #(when % (assoc-in % [:log :level] level)) app-map))))
 
 (defn- maybe-set-all-modes
   "A utility function that will set all the keys of `settings/run-modes`

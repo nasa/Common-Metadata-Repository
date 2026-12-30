@@ -73,6 +73,10 @@
     "Get a sequence of the latest revision of concepts by specifying a list of
     concept-ids")
 
+  (get-latest-concept-id-revision-id-tuples
+    [db concept-type provider concept-ids]
+    "Get the concept-id/revision-id tuples of the latest revisions of the given concepts")
+
   (get-transactions-for-concept
     [db provider concept-id]
     "Returns maps with revision-ids and transaction-ids for the given concept-id.")

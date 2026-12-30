@@ -38,15 +38,19 @@
                          (throw e#))))))))]
        (with-retry# (config/redis-num-retries))))
 
+(defn reachable?
+  "Returns true if the Redis with the given connection options answers."
+  [conn-opts]
+  (try
+    (= "PONG" (wcar* "healthy?" true conn-opts (carmine/ping)))
+    (catch Exception _
+      false)))
+
 (defn healthy?
   "Returns true if able to reach Redis."
   [& _args]
-  {:ok?
-   (try
-     (and (= "PONG" (wcar* "healthy?" true (config/redis-read-conn-opts) (carmine/ping)))
-          (= "PONG" (wcar* "healthy?" true (config/redis-collection-metadata-cache-read-conn-opts) (carmine/ping))))
-     (catch Exception _
-       false))})
+  {:ok? (and (reachable? (config/redis-read-conn-opts))
+             (reachable? (config/redis-collection-metadata-cache-read-conn-opts)))})
 
 (defn reset
   "Evict all keys in redis. Primarily for dev-system use."

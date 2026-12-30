@@ -493,8 +493,9 @@
     (parsed-concept->elastic-doc context concept parsed-concept)))
 
 (defn- concept->bulk-elastic-docs
-  "Converts a concept map into an elastic document suitable for bulk indexing."
-  [context concept {:keys [all-revisions-index?] :as options}]
+  "Converts a concept map into an elastic document suitable for bulk indexing. A concept that can't
+  be converted is logged, passed to on-error if given, and skipped."
+  [context concept {:keys [all-revisions-index? on-error] :as options}]
   (try
     (let [{:keys [concept-id revision-id]} concept
           elastic-version (get-elastic-version concept)
@@ -523,11 +524,18 @@
           (util/doall-recursive (mapv #(assoc elastic-doc :_index %) index-names)))))
 
     (catch Throwable e
+      ;; Callers with on-error may retry, so only the ids are logged for them.
       (error e (str "Skipping failed catalog item. Exception trying to convert concept to elastic doc:"
-                    (pr-str concept))))))
+                    (pr-str (if on-error
+                              (select-keys concept [:concept-id :revision-id])
+                              concept))))
+      (when on-error
+        (on-error concept))
+      nil)))
 
 (defn prepare-batch
-  "Convert a batch of concepts into elastic docs for bulk indexing."
+  "Convert a batch of concepts into elastic docs for bulk indexing. The on-error option is a function
+  that is called with each concept that can't be converted."
   [context concept-batch options]
   (doall
    (->> concept-batch
@@ -538,22 +546,25 @@
         flatten)))
 
 (defn- handle-bulk-index-response
-  "Logs any non-standard (not 409/404) errors found in the bulk index response."
-  [response]
-  ;; we don't care about version conflicts or deletes that aren't found
-  (let [bad-items (filter (fn [item]
-                            (let [status (if (:index item)
-                                           (get-in item [:index :status])
-                                           (get-in item [:delete :status]))]
-                              (and (not (nil? status))
-                                   (> status 399)
-                                   (not= 409 status)
-                                   (not= 404 status))))
-                          (:items response))]
-    (doseq [resp bad-items
-            :let [resp-data (or (:index resp) (:delete resp))
-                  {:keys [_id status error]} resp-data]]
-      (log/error (format "[%s] failed bulk indexing with status [%d] and error [%s]" _id status error)))))
+  "Logs the docs that failed and returns them as :failures, with the number of version conflicts as
+  :conflicts. Deletes that aren't found are ignored."
+  [docs {:keys [items status error]}]
+  (if items
+    (let [failures (for [item items
+                         :let [[operation {:keys [status] :as result}] (first item)
+                               expected-status? (if (= :delete operation) #{404 409} #{409})]
+                         :when (and status (> status 399) (not (expected-status? status)))]
+                     (select-keys result [:_id :status :error]))]
+      (doseq [{:keys [_id status error]} failures]
+        (log/error (format "[%s] failed bulk indexing with status [%s] and error [%s]"
+                           _id status error)))
+      {:failures failures
+       :conflicts (count (filter #(= 409 (:status (val (first %)))) items))})
+    (do
+      (log/error (format "Bulk indexing request for %d docs failed with status [%s] and error [%s]"
+                         (count docs) status error))
+      {:failures (map (fn [{:keys [_id]}] {:_id _id :status status :error error}) docs)
+       :conflicts 0})))
 
 (def ^:private merge-suggestion-script
   "Painless script that merges a suggestion into the stored one: a newer run replaces it, an older
@@ -622,15 +633,19 @@
             (partition-all (max-bulk-operations-per-request) docs))))
 
 (defn bulk-index-documents
-  "Save a batch of documents in Elasticsearch."
+  "Save a batch of documents in Elasticsearch. Returns the :_id, :status and :error of each document
+  that failed as :failures, and the number with a newer version in Elasticsearch as :conflicts."
   ([context docs es-cluster-name]
    (bulk-index-documents context docs es-cluster-name nil))
   ([context docs es-cluster-name {:keys [all-revisions-index?]}]
-   (doseq [docs-batch (partition-all (max-bulk-operations-per-request) docs)]
-     (let [bulk-operations (cmr-bulk/create-bulk-index-operations docs-batch all-revisions-index?)
-           conn (indexer-util/context->conn context es-cluster-name)
-           response (es-helper/bulk conn bulk-operations)]
-       (handle-bulk-index-response response)))))
+   (let [conn (indexer-util/context->conn context es-cluster-name)
+         results (mapv (fn [docs-batch]
+                         (->> (cmr-bulk/create-bulk-index-operations docs-batch all-revisions-index?)
+                              (es-helper/bulk conn)
+                              (handle-bulk-index-response docs-batch)))
+                       (partition-all (max-bulk-operations-per-request) docs))]
+     {:failures (mapcat :failures results)
+      :conflicts (reduce + (map :conflicts results))})))
 
 (defn get-es-cluster-conn
   [context es-index-or-alias]

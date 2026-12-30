@@ -47,6 +47,24 @@
   "The list of miscellaneous concept types that are provider based but saved in a single system table"
   [:variable :service :tool :subscription])
 
+(def ^:private concept-types-versioned-by-association
+  "Concept types whose elastic version can come from an association instead of the concept."
+  #{:collection :variable :service :tool})
+
+(defn- remove-superseded-revisions
+  "Keeps only the latest revision of each concept in the batches. An association can give an old
+  revision the same elastic version as the latest one, so the old one could overwrite it."
+  [db provider concept-type concept-batches]
+  (if (contains? concept-types-versioned-by-association concept-type)
+    (->> concept-batches
+         (map (fn [batch]
+                (let [latest-revision? (set (db/get-latest-concept-id-revision-id-tuples
+                                             db concept-type provider
+                                             (distinct (map :concept-id batch))))]
+                  (filterv (comp latest-revision? (juxt :concept-id :revision-id)) batch))))
+         (remove empty?))
+    concept-batches))
+
 (defn elastic-retry-handler
   "A custom http retry handler for use with elastic connections"
   [ex try-count _http-context]
@@ -143,7 +161,8 @@
         {:keys [provider-id]} provider
         params {:concept-type :collection
                 :provider-id provider-id}
-        concept-batches (db/find-concepts-in-batches db provider params (:db-batch-size system))
+        concept-batches (->> (db/find-concepts-in-batches db provider params (:db-batch-size system))
+                             (remove-superseded-revisions db provider :collection))
         num-collections (index/bulk-index {:system (helper/get-indexer system)}
                                           concept-batches
                                           es-config/elastic-name
@@ -170,10 +189,12 @@
 
 (defn- bulk-index-concept-batches
   "Bulk index the given concept batches in both regular index and all revisions index."
-  [system concept-batches es-cluster-name]
-  (let [indexer-context {:system (helper/get-indexer system)}]
+  [system provider concept-type concept-batches es-cluster-name]
+  (let [indexer-context {:system (helper/get-indexer system)}
+        latest-batches (remove-superseded-revisions
+                        (helper/get-metadata-db-db system) provider concept-type concept-batches)]
     (index/bulk-index indexer-context concept-batches es-cluster-name {:all-revisions-index? true})
-    (index/bulk-index indexer-context concept-batches es-cluster-name {})))
+    (index/bulk-index indexer-context latest-batches es-cluster-name {})))
 
 (defn- index-concepts-by-provider
   "Bulk index concepts for the given provider and concept-type."
@@ -191,7 +212,7 @@
         es-cluster-name (if (= concept-type :granule)
                           es-config/gran-elastic-name
                           es-config/elastic-name)
-        num-concepts (bulk-index-concept-batches system concept-batches es-cluster-name)
+        num-concepts (bulk-index-concept-batches system provider concept-type concept-batches es-cluster-name)
         response (msg/index-concepts-by-provider-completed (name concept-type)
                                                            (:provider-id provider)
                                                            num-concepts)]
@@ -219,8 +240,12 @@
 
 (defn- index-concepts
   "Bulk index the given concepts using the indexer-app"
-  [system concept-batches es-cluster-name]
-  (index/bulk-index-with-revision-date {:system (helper/get-indexer system)} concept-batches es-cluster-name))
+  [system provider concept-type concept-batches es-cluster-name]
+  (index/bulk-index-with-revision-date
+   {:system (helper/get-indexer system)}
+   (remove-superseded-revisions
+    (helper/get-metadata-db-db system) provider concept-type concept-batches)
+   es-cluster-name))
 
 (defn- fetch-and-index-new-concepts
   "Get batches of concepts for a given provider/concept type that have a revision-date
@@ -243,7 +268,7 @@
                           es-config/elastic-name)
         {:keys [max-revision-date num-indexed]} (if (contains? #{:acl :access-group} concept-type)
                                                   (index-access-control-concepts system concept-batches)
-                                                  (index-concepts system concept-batches es-cluster-name))]
+                                                  (index-concepts system provider concept-type concept-batches es-cluster-name))]
 
     (info (format (str "Indexed %d %s(s) for provider %s with revision-date later than %s and max "
                        "revision date was %s.")
@@ -270,7 +295,7 @@
                           es-config/elastic-name)
         {:keys [max-revision-date num-indexed]} (if (contains? #{:acl :access-group} concept-type)
                                                   (index-access-control-concepts system concept-batches)
-                                                  (index-concepts system concept-batches es-cluster-name))]
+                                                  (index-concepts system provider concept-type concept-batches es-cluster-name))]
     (info (format (str "Indexed %d %s(s) for provider %s with revision-date between %s and %s "
                        "and max revision date was %s.")
                   num-indexed
@@ -296,7 +321,7 @@
                                                                                 (:db-batch-size system)
                                                                                 start-index)]]
                          (:num-indexed (if (= concept-type :tag)
-                                         (index-concepts system concept-batches es-config/elastic-name)
+                                         (index-concepts system provider concept-type concept-batches es-config/elastic-name)
                                          (index-access-control-concepts system concept-batches)))))]
     (info (msg/index-system-concepts total))
     total))
@@ -319,7 +344,9 @@
         es-cluster-name (if (= :granule concept-type)
                           es-config/gran-elastic-name
                           es-config/elastic-name)
-        total (index/bulk-index {:system (helper/get-indexer system)} concept-batches es-cluster-name)]
+        total (index/bulk-index {:system (helper/get-indexer system)}
+                                (remove-superseded-revisions db provider concept-type concept-batches)
+                                es-cluster-name)]
 
     ;; for concept types that have all revisions index, also index the all revisions index
     (when-not (#{:tag :granule} concept-type)
