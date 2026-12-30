@@ -91,7 +91,7 @@ The most useful fields of a job:
 | `last_heartbeat`, `heartbeat_age_seconds` | When the job's task last renewed its lease |
 | `lease_lapsed` | `true` when the job's task stopped renewing its lease. Another task takes it over. |
 
-Jobs are deleted 30 days after they end. Paused jobs are kept.
+Jobs are deleted 30 days after they end or are paused.
 
 ## Rate limit
 

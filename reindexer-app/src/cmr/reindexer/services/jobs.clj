@@ -17,7 +17,7 @@
    (java.util UUID)))
 
 (def ^:private days-to-keep
-  "How long a job that ended stays in the table."
+  "How long a job that ended or was paused stays in the table."
   30)
 
 (defn format-time
@@ -32,10 +32,14 @@
   []
   (str (.getHostName (InetAddress/getLocalHost)) "/" (UUID/randomUUID)))
 
+(defn- expiry
+  []
+  (c/to-epoch (t/plus (time-keeper/now) (t/days days-to-keep))))
+
 (defn- ended-fields
   []
   {:completed-at (now)
-   :ttl (c/to-epoch (t/plus (time-keeper/now) (t/days days-to-keep)))})
+   :ttl (expiry)})
 
 (defn provider-scan?
   "Returns true if the job walks the granule tables of its providers."
@@ -122,7 +126,7 @@
 (defn pause-job
   "Stops a running job until it is resumed."
   [store job-id]
-  (change-status store job-id #{"running"} {:set {:status "paused"}}))
+  (change-status store job-id #{"running"} {:set {:status "paused" :ttl (expiry)}}))
 
 (defn cancel-job
   "Ends a job for good."

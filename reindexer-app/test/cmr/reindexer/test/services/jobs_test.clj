@@ -67,17 +67,21 @@
   (let [store (memory-job-store/create-job-store)
         {:keys [job-id] :as job} (create-job store "PROV1")]
     (jobs/update-running-job store job {:set {:scan-provider "PROV1" :scan-cursor 20001}})
-    (testing "the worker of a paused job can't update it"
-      (is (= "paused" (:status (jobs/pause-job store job-id))))
+    (testing "a paused job expires, and its worker can't update it"
+      (let [paused (jobs/pause-job store job-id)]
+        (is (= "paused" (:status paused)))
+        (is (:ttl paused)))
       (is (nil? (jobs/update-running-job store job {:set {:scan-cursor 40001}}))))
     (testing "a paused job can't be resumed while another job does the same work"
       (let [other (create-job store "PROV1")]
         (is (= :conflict (error-type #(jobs/resume-job store job-id))))
-        (is (= "paused" (:status (jobs/get-job store job-id))))
+        (let [{:keys [status ttl]} (jobs/get-job store job-id)]
+          (is (= "paused" status))
+          (is ttl))
         (jobs/cancel-job store (:job-id other))))
-    (testing "a resumed job keeps its cursor and gets a new owner"
+    (testing "a resumed job keeps its cursor, gets a new owner and no longer expires"
       (let [resumed (jobs/resume-job store job-id)]
-        (is (= {:status "running" :scan-cursor 20001} (select-keys resumed [:status :scan-cursor])))
+        (is (= {:status "running" :scan-cursor 20001} (select-keys resumed [:status :scan-cursor :ttl])))
         (is (nil? (jobs/update-running-job store job {})))
         (testing "a failed job can be resumed, and no longer expires"
           (is (:ttl (jobs/finish-job store resumed "failed")))
