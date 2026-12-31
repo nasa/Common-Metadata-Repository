@@ -190,7 +190,8 @@
       (:key bucket))))
 
 (defn- process-temporal-bucket
-  "Generate children nodes for a hierarchical facet v2 response for a temporal facet subfield.
+  "Generate children nodes for a hierarchical facet v2 response for a temporal facet subfield, one
+  per value of the subfield among the buckets.
   recursive-parse-fn - function to call to recursively generate any children filter nodes.
   has-siblings-fn - function to call to check whether the given value has any sibling nodes.
   generate-links-fn - function to call to generate the links field in the facets v2 response for
@@ -199,17 +200,19 @@
   elastic-aggregations - the portion of the elastic aggregations response to parse to generate
                          the part of the facets v2 response related to the passed in field."
   [recursive-parse-fn has-siblings-fn generate-links-fn field field-hierarchy elastic-aggregations]
-  (let [bucket (first (get elastic-aggregations :buckets))
-        value (extract-value-from-bucket bucket field)
-        sub-facets (recursive-parse-fn (rest field-hierarchy) value elastic-aggregations)
-        count (reduce + (map :count (:children sub-facets)))
-        sub-facets (when (seq (:children sub-facets))
-                     (update sub-facets :children
-                             #(sort-by :title util/compare-natural-strings %)))
-        children-values-to-remove (find-applied-children sub-facets field-hierarchy false)
-        has-siblings? (has-siblings-fn value)
-        links (generate-links-fn value has-siblings? children-values-to-remove)]
-    [(v2h/generate-hierarchical-filter-node value count links sub-facets field)]))
+  ;; Elastic sorts the buckets by date, so the buckets for each value are consecutive.
+  (for [buckets (partition-by #(extract-value-from-bucket % field)
+                              (get elastic-aggregations :buckets))
+        :let [value (extract-value-from-bucket (first buckets) field)
+              sub-facets (recursive-parse-fn (rest field-hierarchy) value {:buckets buckets})
+              count (reduce + (map :count (:children sub-facets)))
+              sub-facets (when (seq (:children sub-facets))
+                           (update sub-facets :children
+                                   #(sort-by :title util/compare-natural-strings %)))
+              children-values-to-remove (find-applied-children sub-facets field-hierarchy false)
+              has-siblings? (has-siblings-fn value)
+              links (generate-links-fn value has-siblings? children-values-to-remove)]]
+    (v2h/generate-hierarchical-filter-node value count links sub-facets field)))
 
 (defn- last-facet-accounted-for?
   "This function uses recursion to work its way through the sub-facets to see if it can find the
